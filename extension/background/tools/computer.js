@@ -1,6 +1,7 @@
 import { assertSameHost, guardFor } from "../guard.js";
 import { watchNavigation } from "../navigation.js";
 import { parseRef } from "../tree.js";
+import { webAddressError } from "../urls.js";
 
 const CLICKS = {
   left_click: ["left", 1, "Clicked"],
@@ -73,7 +74,10 @@ export function computerTool({ api, content, capture, watch = watchNavigation })
       let text = `${verb} ${target.label}`;
       // Page script that runs during the click can make the content script report any number of links.
       const [url, ...notOpened] = result.opened ?? [];
-      if (url) {
+      // The address comes from the page, so it gets the same check as navigate.
+      const refused = url ? webAddressError(String(url)) : null;
+      if (refused) text += ` (new-tab link not opened: ${refused})`;
+      else if (url) {
         const opened = await api.tabs.create({ url, openerTabId: tab.id, windowId: tab.windowId, active: false });
         text += ` (link opened in new tab ${opened.id})`;
       }

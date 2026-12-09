@@ -47,26 +47,133 @@ async function connectClient(socketPath) {
   return { socket, messages: messageQueue(socket), send: (msg) => socket.write(encode(msg)) };
 }
 
+const S1 = "a1b2c3d4-1111-4111-8111-11111111abcd";
+const S2 = "22222222-2222-4222-8222-222222222222";
+const ok = (id) => encode({ type: "result", id, content: [], isError: false });
+// A refused connection is sent its refusal and then closed.
+async function refusedWith(client) {
+  const msg = await client.messages.next();
+  await once(client.socket, "close");
+  return msg;
+}
+
 test("calls are forwarded with a client-prefixed id and results are routed back", async (t) => {
   const h = await startHost();
   t.after(() => h.host.close());
   const client = await connectClient(h.socketPath);
-  client.send({ type: "hello", sessionId: "s1" });
-  client.send({ type: "call", id: 5, sessionId: "s1", tool: "navigate", args: { url: "x" } });
-  assert.deepEqual(await h.fromHost.next(), { type: "call", id: "1:5", sessionId: "s1", tool: "navigate", args: { url: "x" } });
+  client.send({ type: "hello", sessionId: S1 });
+  client.send({ type: "call", id: 5, sessionId: S1, tool: "navigate", args: { url: "x" } });
+  assert.deepEqual(await h.fromHost.next(), { type: "call", id: "1:5", sessionId: S1, tool: "navigate", args: { url: "x" } });
   h.input.write(encode({ type: "result", id: "1:5", content: [{ type: "text", text: "ok" }], isError: false }));
   assert.deepEqual(await client.messages.next(), { type: "result", id: 5, content: [{ type: "text", text: "ok" }], isError: false });
   client.socket.destroy();
 });
 
-test("calls use the session announced in hello and are ignored before it", async (t) => {
+test("calls run in the session announced in hello, whatever session they name", async (t) => {
   const h = await startHost();
   t.after(() => h.host.close());
   const client = await connectClient(h.socketPath);
-  client.send({ type: "call", id: 1, sessionId: "forged", tool: "t", args: {} });
-  client.send({ type: "hello", sessionId: "real" });
-  client.send({ type: "call", id: 2, sessionId: "forged", tool: "t", args: {} });
-  assert.deepEqual(await h.fromHost.next(), { type: "call", id: "1:2", sessionId: "real", tool: "t", args: {} });
+  client.send({ type: "hello", sessionId: S1 });
+  client.send({ type: "call", id: 2, sessionId: S2, tool: "navigate", args: {} });
+  assert.deepEqual(await h.fromHost.next(), { type: "call", id: "1:2", sessionId: S1, tool: "navigate", args: {} });
+  client.socket.destroy();
+});
+
+test("a second connection cannot take over a live session, and the session is free again once its owner leaves", async (t) => {
+  const h = await startHost();
+  t.after(() => h.host.close());
+  const owner = await connectClient(h.socketPath);
+  owner.send({ type: "hello", sessionId: S1 });
+  await sleep(20);
+  const intruder = await connectClient(h.socketPath);
+  intruder.send({ type: "hello", sessionId: S1 });
+  intruder.send({ type: "call", id: 1, sessionId: S1, tool: "computer", args: { action: "screenshot" } });
+  assert.deepEqual(await refusedWith(intruder), { type: "rejected", code: "session_in_use" });
+  // Nothing from the intruder reached Firefox, and its leaving did not end the owner's session.
+  owner.send({ type: "call", id: 9, sessionId: S1, tool: "computer", args: { action: "screenshot" } });
+  assert.deepEqual(await h.fromHost.next(), { type: "call", id: "1:9", sessionId: S1, tool: "computer", args: { action: "screenshot" } });
+  h.input.write(ok("1:9"));
+  assert.deepEqual(await owner.messages.next(), { type: "result", id: 9, content: [], isError: false });
+  owner.socket.destroy();
+  assert.deepEqual(await h.fromHost.next(), { type: "session_closed", sessionId: S1 });
+  const next = await connectClient(h.socketPath);
+  next.send({ type: "hello", sessionId: S1 });
+  next.send({ type: "call", id: 1, sessionId: S1, tool: "navigate", args: {} });
+  assert.equal((await h.fromHost.next()).id, "3:1");
+  next.socket.destroy();
+});
+
+test("with a key the host proves it even to a hello it refuses, so the refusal can be trusted", async (t) => {
+  const key = "0f".repeat(32);
+  const h = await startHost({ key });
+  t.after(() => h.host.close());
+  const owner = await connectClient(h.socketPath);
+  owner.send({ type: "hello", sessionId: S1, nonce: "n1" });
+  assert.equal((await owner.messages.next()).type, "welcome");
+  const intruder = await connectClient(h.socketPath);
+  intruder.send({ type: "hello", sessionId: S1, nonce: "n2" });
+  assert.deepEqual(await intruder.messages.next(), { type: "welcome", proof: createHmac("sha256", Buffer.from(key, "hex")).update("n2").digest("hex") });
+  assert.deepEqual(await refusedWith(intruder), { type: "rejected", code: "session_in_use" });
+  owner.socket.destroy();
+});
+
+test("hellos and calls that break the protocol are refused and nothing reaches Firefox", async (t) => {
+  const h = await startHost();
+  t.after(() => h.host.close());
+  const forwarded = [];
+  h.fromHost.next().then((m) => forwarded.push(m));
+  const cases = [
+    ["a session id that is not a UUID", [{ type: "hello", sessionId: "s1" }], "bad_hello"],
+    ["an upper-case UUID", [{ type: "hello", sessionId: S1.toUpperCase() }], "bad_hello"],
+    ["a nonce that is not a string", [{ type: "hello", sessionId: S1, nonce: 5 }], "bad_hello"],
+    ["an oversized nonce", [{ type: "hello", sessionId: S1, nonce: "n".repeat(257) }], "bad_hello"],
+    ["a second hello", [{ type: "hello", sessionId: S1 }, { type: "hello", sessionId: S2 }], "hello_twice"],
+    ["a call before hello", [{ type: "call", id: 1, sessionId: S1, tool: "navigate", args: {} }], "call_before_hello"],
+    ["a call id that is not a positive integer", [{ type: "hello", sessionId: S1 }, { type: "call", id: "1", tool: "navigate", args: {} }], "bad_call_id"],
+    ["a call id object", [{ type: "hello", sessionId: S1 }, { type: "call", id: { toString: 0 }, tool: "navigate", args: {} }], "bad_call_id"],
+  ];
+  for (const [name, messages, code] of cases) {
+    const client = await connectClient(h.socketPath);
+    for (const msg of messages) client.send(msg);
+    assert.deepEqual(await refusedWith(client), { type: "rejected", code }, name);
+  }
+  const garbled = await connectClient(h.socketPath);
+  garbled.socket.write(Buffer.from([5, 0, 0, 0, 0x7b, 0x7b, 0x7b, 0x7b, 0x7b]));
+  assert.deepEqual(await refusedWith(garbled), { type: "rejected", code: "malformed_frame" });
+  await sleep(50);
+  // Only the refused "a second hello" connection had a session; its close is the one thing Firefox hears.
+  assert.deepEqual(forwarded, [{ type: "session_closed", sessionId: S1 }]);
+});
+
+test("a call for a tool Firefox does not run, or with args that are not an object, is answered with an error and the session goes on", async (t) => {
+  const h = await startHost();
+  t.after(() => h.host.close());
+  const client = await connectClient(h.socketPath);
+  client.send({ type: "hello", sessionId: S1 });
+  client.send({ type: "call", id: 1, tool: "t", args: {} });
+  client.send({ type: "call", id: 2, tool: "browser_batch", args: {} });
+  client.send({ type: "call", id: 3, tool: "navigate", args: ["x"] });
+  client.send({ type: "call", id: 4, tool: "navigate" });
+  const answers = [await client.messages.next(), await client.messages.next(), await client.messages.next(), await client.messages.next()];
+  assert.deepEqual(answers.map((m) => [m.type, m.id, m.isError]), [["result", 1, true], ["result", 2, true], ["result", 3, true], ["result", 4, true]]);
+  assert.match(answers[0].content[0].text, /^This bridge does not know the tool "t"\. If the bridge was updated, restart Firefox\.$/);
+  assert.equal(answers[2].content[0].text, "navigate: arguments must be an object");
+  client.send({ type: "call", id: 5, tool: "navigate", args: {} });
+  assert.deepEqual(await h.fromHost.next(), { type: "call", id: "1:5", sessionId: S1, tool: "navigate", args: {} });
+  client.socket.destroy();
+});
+
+test("null frames and unknown message types from a client are ignored", async (t) => {
+  const h = await startHost();
+  t.after(() => h.host.close());
+  const client = await connectClient(h.socketPath);
+  client.send(null);
+  client.send({ type: "something_newer" });
+  client.send({ type: "hello", sessionId: S1 });
+  client.send({ type: "call", id: 1, sessionId: S1, tool: "navigate", args: {} });
+  assert.deepEqual(await h.fromHost.next(), { type: "call", id: "1:1", sessionId: S1, tool: "navigate", args: {} });
+  h.input.write(ok("1:1"));
+  assert.deepEqual(await client.messages.next(), { type: "result", id: 1, content: [], isError: false });
   client.socket.destroy();
 });
 
@@ -75,53 +182,27 @@ test("with a key the host answers the nonce in hello with an HMAC of it and keep
   const h = await startHost({ key });
   t.after(() => h.host.close());
   const client = await connectClient(h.socketPath);
-  client.send({ type: "hello", sessionId: "s1", nonce: "n1" });
+  client.send({ type: "hello", sessionId: S1, nonce: "n1" });
   assert.deepEqual(await client.messages.next(), { type: "welcome", proof: createHmac("sha256", Buffer.from(key, "hex")).update("n1").digest("hex") });
-  client.send({ type: "call", id: 1, sessionId: "s1", tool: "t", args: {} });
-  assert.deepEqual(await h.fromHost.next(), { type: "call", id: "1:1", sessionId: "s1", tool: "t", args: {} });
+  client.send({ type: "call", id: 1, sessionId: S1, tool: "navigate", args: {} });
+  assert.deepEqual(await h.fromHost.next(), { type: "call", id: "1:1", sessionId: S1, tool: "navigate", args: {} });
   client.socket.destroy();
 });
 
-test("with a key the host does not answer a hello without a string nonce", async (t) => {
-  const h = await startHost({ key: "0f".repeat(32) });
-  t.after(() => h.host.close());
-  const client = await connectClient(h.socketPath);
-  client.send({ type: "hello", sessionId: "s1", nonce: 5 });
-  client.send({ type: "call", id: 1, sessionId: "s1", tool: "t", args: {} });
-  assert.equal((await h.fromHost.next()).id, "1:1");
-  h.input.write(encode({ type: "result", id: "1:1", content: [], isError: false }));
-  assert.equal((await client.messages.next()).type, "result");
-  client.socket.destroy();
-});
-
-test("a null frame from a client is ignored and the host keeps serving it", async (t) => {
-  const h = await startHost();
-  t.after(() => h.host.close());
-  const client = await connectClient(h.socketPath);
-  client.send(null);
-  client.send({ type: "hello", sessionId: "s1" });
-  client.send({ type: "call", id: 1, sessionId: "s1", tool: "t", args: {} });
-  assert.deepEqual(await h.fromHost.next(), { type: "call", id: "1:1", sessionId: "s1", tool: "t", args: {} });
-  h.input.write(encode({ type: "result", id: "1:1", content: [], isError: false }));
-  assert.deepEqual(await client.messages.next(), { type: "result", id: 1, content: [], isError: false });
-  client.socket.destroy();
-});
-
-test("a client whose frame makes the host throw is disconnected and other clients are still served", async (t) => {
+test("a refused client does not disturb other clients", async (t) => {
   const h = await startHost();
   t.after(() => h.host.close());
   const a = await connectClient(h.socketPath);
   const b = await connectClient(h.socketPath);
-  a.socket.on("error", () => {});
-  b.send({ type: "hello", sessionId: "B" });
-  a.send({ type: "hello", sessionId: "A" });
-  a.send({ type: "call", id: { toString: 0 }, sessionId: "A", tool: "t", args: {} });
-  await once(a.socket, "close");
-  assert.deepEqual(await h.fromHost.next(), { type: "session_closed", sessionId: "A" });
-  b.send({ type: "call", id: 7, sessionId: "B", tool: "t", args: {} });
+  b.send({ type: "hello", sessionId: S2 });
+  a.send({ type: "hello", sessionId: S1 });
+  a.send({ type: "call", id: { toString: 0 }, tool: "navigate", args: {} });
+  assert.deepEqual(await refusedWith(a), { type: "rejected", code: "bad_call_id" });
+  assert.deepEqual(await h.fromHost.next(), { type: "session_closed", sessionId: S1 });
+  b.send({ type: "call", id: 7, sessionId: S2, tool: "navigate", args: {} });
   const call = await h.fromHost.next();
-  assert.deepEqual([call.type, call.sessionId], ["call", "B"]);
-  h.input.write(encode({ type: "result", id: call.id, content: [], isError: false }));
+  assert.deepEqual([call.type, call.sessionId], ["call", S2]);
+  h.input.write(ok(call.id));
   assert.deepEqual(await b.messages.next(), { type: "result", id: 7, content: [], isError: false });
   b.socket.destroy();
 });
@@ -131,13 +212,13 @@ test("results go only to the client that made the call", async (t) => {
   t.after(() => h.host.close());
   const a = await connectClient(h.socketPath);
   const b = await connectClient(h.socketPath);
-  a.send({ type: "hello", sessionId: "A" });
-  b.send({ type: "hello", sessionId: "B" });
-  a.send({ type: "call", id: 1, sessionId: "A", tool: "t", args: {} });
-  b.send({ type: "call", id: 1, sessionId: "B", tool: "t", args: {} });
+  a.send({ type: "hello", sessionId: S1 });
+  b.send({ type: "hello", sessionId: S2 });
+  a.send({ type: "call", id: 1, tool: "navigate", args: {} });
+  b.send({ type: "call", id: 1, tool: "navigate", args: {} });
   const forwarded = [await h.fromHost.next(), await h.fromHost.next()];
-  const forB = forwarded.find((m) => m.sessionId === "B");
-  h.input.write(encode({ type: "result", id: forB.id, content: [], isError: false }));
+  const forB = forwarded.find((m) => m.sessionId === S2);
+  h.input.write(ok(forB.id));
   assert.equal((await b.messages.next()).id, 1);
   let aReceived = false;
   a.messages.next().then(() => { aReceived = true; });
@@ -151,10 +232,10 @@ test("a disconnecting client produces session_closed for its session", async (t)
   const h = await startHost();
   t.after(() => h.host.close());
   const client = await connectClient(h.socketPath);
-  client.send({ type: "hello", sessionId: "s9" });
+  client.send({ type: "hello", sessionId: S1 });
   await sleep(20);
   client.socket.destroy();
-  assert.deepEqual(await h.fromHost.next(), { type: "session_closed", sessionId: "s9" });
+  assert.deepEqual(await h.fromHost.next(), { type: "session_closed", sessionId: S1 });
 });
 
 test("calls larger than the Firefox limit arrive as parts", async (t) => {
@@ -162,8 +243,8 @@ test("calls larger than the Firefox limit arrive as parts", async (t) => {
   t.after(() => h.host.close());
   const client = await connectClient(h.socketPath);
   const args = { files: [{ base64: "A".repeat(FIREFOX_SPLIT_THRESHOLD * 2) }] };
-  client.send({ type: "hello", sessionId: "s" });
-  client.send({ type: "call", id: 1, sessionId: "s", tool: "file_upload", args });
+  client.send({ type: "hello", sessionId: S1 });
+  client.send({ type: "call", id: 1, sessionId: S1, tool: "file_upload", args });
   const first = await h.fromHost.next();
   assert.equal(first.type, "part");
   const parts = [first];

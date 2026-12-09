@@ -131,6 +131,15 @@ test("withScheme prefixes https to scheme-less URLs including host:port and keep
   for (const url of ["http://a.test", "HTTPS://a.test", "ftp://a.test", "about:blank", "data:text/html,hi", "javascript:void 0", "view-source:https://a.test", "moz-extension://id/page.html", "file:///tmp/a.html"]) assert.equal(withScheme(url), url);
 });
 
+test("navigate refuses anything but http, https and about:blank before touching the tab", async () => {
+  const updated = [];
+  const api = { tabs: { update: async (id, props) => { updated.push(props.url); } }, webNavigation: {} };
+  const navigate = (url) => tabTools({ api }).navigate.run({ tab: { id: 1 }, args: { url } });
+  const refused = ["file:///C:/Users/me/.ssh/id_rsa", "moz-extension://5f1c/background/background.html", "view-source:https://a.test/", "data:text/html,hi", "javascript:void 0", "about:config", "ftp://a.test/", "  about:addons  "];
+  for (const url of refused) await assert.rejects(navigate(url), /^Error: navigate: (only http and https addresses can be opened, not [a-z-]+:|".*" is not a valid address)$/, url);
+  assert.deepEqual(updated, []);
+});
+
 test("resize_window refuses to resize the user's own window and resizes a session window", async () => {
   const resized = [];
   const api = { windows: { update: async (id, props) => { resized.push([id, props.width, props.height]); } } };

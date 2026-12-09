@@ -19,7 +19,7 @@ export const TOOLS = [
   },
   {
     name: "navigate",
-    description: 'Load a URL in a tab, or go "back" / "forward" in its history. Waits up to 15 seconds for the page to finish loading and returns the final URL and title. URLs without a scheme get https://.',
+    description: 'Load a URL in a tab, or go "back" / "forward" in its history. Waits up to 15 seconds for the page to finish loading and returns the final URL and title. URLs without a scheme get https://. Only http and https addresses, and about:blank, can be opened.',
     inputSchema: { type: "object", properties: { url: { type: "string", description: 'URL to load, or "back" / "forward".' }, tabId }, required: ["url", "tabId"] },
   },
   {
@@ -134,7 +134,7 @@ export const TOOLS = [
   },
   {
     name: "file_upload",
-    description: 'Put local files into an <input type="file"> identified by ref, as if the user had picked them. Do not click file inputs: the native file picker cannot be operated. Paths are read by the MCP server (relative paths resolve against its working directory); total size up to 10 MB.',
+    description: 'Put local files into an <input type="file"> identified by ref, as if the user had picked them. Do not click file inputs: the native file picker cannot be operated. Paths are read by the MCP server (relative paths resolve against its working directory); total size up to 10 MB. Only files inside the bridge\'s upload folder, or folders the user listed in upload-folders.json, can be read; the error for any other file names those folders.',
     inputSchema: { type: "object", properties: { paths: { type: "array", items: { type: "string" }, minItems: 1 }, ref: { type: "string" }, tabId }, required: ["paths", "ref", "tabId"] },
   },
   {

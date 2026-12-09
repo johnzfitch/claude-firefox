@@ -101,6 +101,18 @@ Same environment as Phase 0. Commits on `hardened`: `89b56de` (identity and inst
 
 **Done when:** each row has a failing test that the fix turns green.
 
+### Result (done 2026-12-09)
+
+All four rows are done. Each has a test that fails against the code before it and passes after.
+
+- **Sessions.** The native host ties a session ID to the connection that first announces it. A second `hello` with a live ID is refused (`session_in_use`); nothing from that connection reaches Firefox, and its closing doesn't end the owner's session. Calls always run in the connection's own session, whatever `sessionId` they carry.
+  - *Demonstrated against upstream* (with a local script, not committed): a second connection naming a live ID got its call run in the victim's session, received the result, and ended the victim's session when it disconnected.
+  - *The ID can be found.* The add-on stores the full session ID with `sessions.setWindowValue`, and Firefox writes it to `sessionstore-backups/recovery.jsonlz4` in the profile. Checked in a throwaway test profile: the ID was there within 25 s. So any program running as the user can find a live session and take it over. It could also just open its own session, so the extra reach is the victim's open tabs and ending its session: low severity.
+- **Message shapes.** `hello` needs a lowercase UUID and at most a 256-character string nonce; a second `hello`, a call before `hello`, a call id that isn't a positive integer, and a malformed frame are refused. Refusals are fixed codes, and the MCP server words them itself, so no text from the pipe's other end reaches Claude. With a key, the host proves it before refusing, and an unproven refusal still reads as "could not prove it holds the key". A call for a tool Firefox doesn't run, or with args that aren't an object, gets an error result and the session goes on (an older host still running after an update shouldn't end sessions). Unknown message types are ignored.
+- **Addresses.** `navigate` and the new tab opened by a clicked link accept only `http:`, `https:` and `about:blank`. Probed in Nightly against the old code: `view-source:` opened; `file:`, `data:`, `javascript:` and privileged `about:` pages were refused by Firefox itself.
+- **Uploads.** `file_upload` reads only files inside `<app dir>/uploads` (created by the installer) and absolute folders listed in `<app dir>/upload-folders.json`, both resolved with `realpath` before comparing, so a link or junction can't lead out. The list is read on every call. A bad list fails closed with the expected shape. Uninstall keeps the list, and the upload folder if it holds files.
+- **Tests.** Unit: 300 pass, 9 skipped (Unix-only) on Windows; the unit run now has a 60 s per-test timeout. End-to-end in Nightly: 47 of 47, including two new ones (refused addresses, refused upload). Lint unchanged from the baseline.
+
 ## Phase 3: controls only you can press (medium to large)
 
 All of these live in add-on pages or the toolbar. Upstream does not guarantee Claude's simulated input can't reach add-on pages: it injects its input scripts into any session tab that lacks them, and I believe Firefox allows that on the add-on's own pages. So this phase starts by closing that:

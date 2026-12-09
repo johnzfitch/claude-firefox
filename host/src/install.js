@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { IDENTITY_FLAG } from "./identity.js";
+import { UPLOAD_CONFIG_FILE, UPLOAD_SUBDIR } from "./uploads.js";
 import { APP_SUBDIR, EXTENSION_ID, HOST_NAME, IDENTITY, PACKAGE_ROOT, PIPE_KEY_FILE, PIPE_NAME_FILE, REGISTRY_KEY, appDirFor, bridgeAddress, bridgeKey, nativeManifestPath, newPipeName } from "./paths.js";
 
 // What the installed copy needs: the bridge's own code, and the manifest and lockfile npm ci installs from.
@@ -114,7 +115,7 @@ export async function install({ homeDir = os.homedir(), platform = process.platf
   const appDir = appDirFor(homeDir, platform, env);
   const manifestPath = nativeManifestPath(homeDir, platform, env);
   const identityArg = `${IDENTITY_FLAG}${IDENTITY.name}`;
-  fs.mkdirSync(appDir, { recursive: true });
+  fs.mkdirSync(path.join(appDir, UPLOAD_SUBDIR), { recursive: true });
   const installedDir = await installCopy({ appDir, packageRoot, run, env, platform });
   const cliScript = path.join(installedDir, "host", "src", "cli.js");
   const hostScript = path.join(installedDir, "host", "src", "native-host.js");
@@ -180,6 +181,11 @@ export async function uninstall({ homeDir = os.homedir(), platform = process.pla
     }
   };
   if (!manifestPath.startsWith(appDir)) remove(manifestPath);
-  remove(appDir, { recursive: true });
-  return { removed, failed };
+  // The user's upload-folder list, and any files they put in the upload folder, are theirs: keep them.
+  const entries = fs.existsSync(appDir) ? fs.readdirSync(appDir) : [];
+  const isKept = (entry) => entry === UPLOAD_CONFIG_FILE || (entry === UPLOAD_SUBDIR && fs.readdirSync(path.join(appDir, entry)).length > 0);
+  const kept = entries.filter(isKept).map((entry) => path.join(appDir, entry));
+  if (kept.length === 0) remove(appDir, { recursive: true });
+  else for (const entry of entries) if (!isKept(entry)) remove(path.join(appDir, entry), { recursive: true });
+  return { removed, failed, kept };
 }

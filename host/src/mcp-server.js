@@ -1,5 +1,4 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import fsp from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -9,12 +8,22 @@ import { coerceArgs } from "./coerce.js";
 import { bridgeProof, encode, onMessages } from "./framing.js";
 import { IDENTITY, PACKAGE_VERSION, REINSTALL_HINT, bridgeAddress, bridgeKey, isMain, verifySocketDir } from "./paths.js";
 import { TOOLS, TOOL_BY_NAME } from "./tools.js";
+import { openUpload, uploadFolders } from "./uploads.js";
 
 export const CALL_TIMEOUT_MS = 30_000;
 export const BATCH_TIMEOUT_MS = 90_000;
 export const HANDSHAKE_TIMEOUT_MS = 5_000;
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 export const NOT_CONNECTED_MESSAGE = `Firefox extension not connected — is Firefox running with the add-on installed? If it is, the bridge may not be installed: ${REINSTALL_HINT}.`;
+// What the bridge's refusal codes mean (REFUSALS in native-host.js). Only these words reach Claude.
+const REFUSAL_MESSAGES = {
+  session_in_use: "another connection is already using this session",
+  bad_hello: "the bridge did not accept this server's greeting",
+  hello_twice: "this server greeted the bridge twice",
+  call_before_hello: "this server sent a call before greeting the bridge",
+  bad_call_id: "this server sent a call with an invalid id",
+  malformed_frame: "this server sent a malformed message",
+};
 const UNVERIFIED_HOST_MESSAGE = "The process serving the bridge pipe could not prove that it holds the key in pipe-key, so another program may be using the pipe name.";
 
 const MIME_TYPES = {
@@ -96,13 +105,16 @@ export class BridgeClient {
     socket.on("error", () => {});
     let welcome;
     const welcomed = new Promise((resolve) => { welcome = resolve; });
+    let refusal = null;
+    const lost = () => new Error(refusal ? `The bridge refused this connection: ${REFUSAL_MESSAGES[refusal] ?? "for an unknown reason"}` : "Connection to Firefox lost");
     socket.on("close", () => {
       welcome(null);
       if (this.#socket === socket) this.#socket = null;
-      for (const pending of this.#pending.values()) pending.reject(new Error("Connection to Firefox lost"));
+      for (const pending of this.#pending.values()) pending.reject(lost());
       this.#pending.clear();
     });
     onMessages(socket, (msg) => {
+      if (msg.type === "rejected") refusal = Object.hasOwn(REFUSAL_MESSAGES, msg.code) ? msg.code : "unknown";
       if (msg.type === "welcome") welcome(msg);
       if (msg.type !== "result") return;
       const pending = this.#pending.get(msg.id);
@@ -121,6 +133,10 @@ export class BridgeClient {
         throw new Error(UNVERIFIED_HOST_MESSAGE);
       }
     }
+    if (refusal) {
+      socket.destroy();
+      throw lost();
+    }
     this.#socket = socket;
     return socket;
   }
@@ -128,19 +144,21 @@ export class BridgeClient {
 
 export const callTimeout = (name, args) => (name === "computer" && args.action === "wait" ? Math.max(CALL_TIMEOUT_MS, Number(args.duration) * 1000 + 10_000 || 0) : CALL_TIMEOUT_MS);
 
-export async function callTool(bridge, name, rawArgs = {}, limitMs = Infinity) {
+// options.uploadFolders returns the folders file_upload may read from; tests pass their own.
+export async function callTool(bridge, name, rawArgs = {}, { limitMs = Infinity, uploadFolders: folders = () => uploadFolders() } = {}) {
   const tool = TOOL_BY_NAME.get(name);
   if (!tool) throw new Error(`Unknown tool: ${name}`);
   const args = coerceArgs(tool.inputSchema, rawArgs ?? {});
+  if (args === null || typeof args !== "object" || Array.isArray(args)) throw new Error(`${name}: arguments must be an object`);
   const missing = (tool.inputSchema.required ?? []).filter((key) => args[key] === undefined);
   if (missing.length) throw new Error(`${name}: missing required argument(s): ${missing.join(", ")}`);
   const timeoutMs = Math.min(callTimeout(name, args), limitMs);
-  if (name === "browser_batch") return runBatch(bridge, args.actions);
-  if (name === "file_upload") return bridge.call(name, await withFileContents(args), timeoutMs);
+  if (name === "browser_batch") return runBatch(bridge, args.actions, folders);
+  if (name === "file_upload") return bridge.call(name, await withFileContents(args, folders()), timeoutMs);
   return bridge.call(name, args, timeoutMs);
 }
 
-async function runBatch(bridge, actions) {
+async function runBatch(bridge, actions, folders) {
   if (!Array.isArray(actions) || actions.length < 1 || actions.length > 50) throw new Error("browser_batch: actions must contain 1-50 {name, input} items");
   const deadline = Date.now() + BATCH_TIMEOUT_MS;
   const content = [];
@@ -151,7 +169,7 @@ async function runBatch(bridge, actions) {
       if (name === "browser_batch") throw new Error("browser_batch cannot be nested");
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw new Error("browser_batch timed out after 90s");
-      result = await callTool(bridge, name, action.input ?? {}, remaining);
+      result = await callTool(bridge, name, action.input ?? {}, { limitMs: remaining, uploadFolders: folders });
     } catch (err) {
       result = { content: [{ type: "text", text: err.message }], isError: true };
     }
@@ -161,31 +179,37 @@ async function runBatch(bridge, actions) {
   return { content };
 }
 
-async function withFileContents({ paths, ...rest }) {
+async function withFileContents({ paths, ...rest }, folders) {
   if (!Array.isArray(paths) || paths.length === 0) throw new Error("file_upload: paths must be a non-empty array");
   const files = [];
   let total = 0;
   for (const p of paths) {
-    const resolved = path.resolve(p);
-    const stat = await fsp.stat(resolved);
-    if (!stat.isFile()) throw new Error(`file_upload: ${resolved} is not a regular file`);
-    total += stat.size;
-    if (total > MAX_UPLOAD_BYTES) throw new Error("file_upload: total size exceeds 10 MB");
-    files.push({
-      name: path.basename(resolved),
-      mimeType: MIME_TYPES[path.extname(resolved).toLowerCase()] ?? "application/octet-stream",
-      base64: (await fsp.readFile(resolved)).toString("base64"),
-    });
+    if (typeof p !== "string") throw new Error("file_upload: each path must be a string");
+    const { handle, real, size } = await openUpload(p, folders);
+    try {
+      total += size;
+      if (total > MAX_UPLOAD_BYTES) throw new Error("file_upload: total size exceeds 10 MB");
+      const data = await handle.readFile();
+      total += data.length - size;
+      if (total > MAX_UPLOAD_BYTES) throw new Error("file_upload: total size exceeds 10 MB");
+      files.push({
+        name: path.basename(real),
+        mimeType: MIME_TYPES[path.extname(real).toLowerCase()] ?? "application/octet-stream",
+        base64: data.toString("base64"),
+      });
+    } finally {
+      await handle.close();
+    }
   }
   return { ...rest, files };
 }
 
-export function createMcpServer({ bridge }) {
+export function createMcpServer({ bridge, uploadFolders: folders }) {
   const server = new Server({ name: IDENTITY.mcpName, version: PACKAGE_VERSION }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     try {
-      return await callTool(bridge, params.name, params.arguments ?? {});
+      return await callTool(bridge, params.name, params.arguments ?? {}, { uploadFolders: folders });
     } catch (err) {
       return { content: [{ type: "text", text: err.message }], isError: true };
     }

@@ -1,8 +1,10 @@
 #!/usr/bin/env node
+import path from "node:path";
 import { identityFromArgs } from "./identity.js";
 import { install, uninstall } from "./install.js";
 import { runMcpServer } from "./mcp-server.js";
 import { IDENTITY, PACKAGE_VERSION, isMain, useIdentity } from "./paths.js";
+import { UPLOAD_CONFIG_FILE, UPLOAD_SUBDIR } from "./uploads.js";
 
 export const USAGE = `Usage: claude-firefox <command> [--identity=release|test]
 
@@ -44,6 +46,7 @@ export function formatInstall({ appDir, manifestPath, claudeStatus, claudeError,
     `Installed ${IDENTITY.displayName} ${PACKAGE_VERSION}`,
     `  App directory:     ${appDir}`,
     `  Native messaging:  ${manifestPath}`,
+    `  Upload folder:     ${path.join(appDir, UPLOAD_SUBDIR)} (file_upload reads only from here and the folders listed in ${path.join(appDir, UPLOAD_CONFIG_FILE)})`,
     ...warnings.map((warning) => `Warning: ${warning}`),
     "",
     claude,
@@ -55,11 +58,12 @@ export function formatInstall({ appDir, manifestPath, claudeStatus, claudeError,
   ].join("\n");
 }
 
-export function formatUninstall({ removed, failed }) {
-  if (!removed.length && !failed.length) return `Nothing to remove: ${IDENTITY.displayName} is not installed.`;
+export function formatUninstall({ removed, failed, kept = [] }) {
+  if (!removed.length && !failed.length && !kept.length) return `Nothing to remove: ${IDENTITY.displayName} is not installed.`;
   return [
     ...(removed.length ? ["Removed:", ...removed.map((item) => `  ${item}`)] : []),
     ...(failed.length ? ["Could not remove:", ...failed.map(({ path, error }) => `  ${path}: ${error}`), "Close Firefox and run uninstall again."] : []),
+    ...(kept.length ? ["Kept your upload files and settings (delete them yourself if you no longer need them):", ...kept.map((item) => `  ${item}`)] : []),
   ].join("\n");
 }
 

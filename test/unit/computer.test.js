@@ -69,6 +69,14 @@ test("links that would open a new tab open in the clicked tab's window", async (
   assert.deepEqual(grouped, []);
 });
 
+test("a new-tab link that is not http or https is reported and not opened", async () => {
+  for (const url of ["moz-extension://5f1c/options.html", "javascript:alert(1)", "file:///etc/passwd", "view-source:https://b.test/"]) {
+    const { run, created } = setup({ "0:input.click": { opened: [url], point: { x: 1, y: 2 } } });
+    assert.match(await run({ action: "left_click", ref: "ref_4" }), /^Clicked ref_4 \(new-tab link not opened: only http and https addresses can be opened, not [a-z-]+:\)$/);
+    assert.deepEqual(created, []);
+  }
+});
+
 test("a click opens at most one new tab and says how many new-tab links it did not open", async () => {
   const opened = Array.from({ length: 40 }, (_, i) => `https://evil.test/${i}`);
   const { run, created } = setup({ "0:input.click": { opened, point: { x: 1, y: 2 } } });

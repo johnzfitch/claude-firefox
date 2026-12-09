@@ -17,7 +17,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test test/unit/*.test.js",
+    "test": "node --test --test-timeout=60000 test/unit/*.test.js",
     "lint": "web-ext lint --source-dir extension",
     "build": "web-ext build --source-dir extension --overwrite-dest",
     "install-host": "node host/src/cli.js install",

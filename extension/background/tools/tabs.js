@@ -1,4 +1,5 @@
 import { framesSettled, tabShowing, waitForNavigation } from "../navigation.js";
+import { BLANK, assertWebAddress } from "../urls.js";
 
 const NAVIGATION_TIMEOUT_MS = 15_000;
 const HAS_SCHEME = /^(?:[a-z][a-z0-9+.-]*:\/\/|(?:about|data|javascript|view-source|moz-extension|file):)/i;
@@ -48,10 +49,13 @@ export function tabTools({ api, sessions }) {
 
 async function navigate(api, tab, url, signal) {
   if (typeof url !== "string" || !url.trim()) throw new Error("navigate: url is required");
-  const finished = waitForNavigation(api, tab.id, NAVIGATION_TIMEOUT_MS, url === "back" || url === "forward" || url.trim() === "about:blank", signal);
+  const history = url === "back" || url === "forward";
+  const target = history ? null : withScheme(url.trim());
+  if (target) assertWebAddress(target, "navigate");
+  const finished = waitForNavigation(api, tab.id, NAVIGATION_TIMEOUT_MS, history || target === BLANK, signal);
   if (url === "back") await api.tabs.goBack(tab.id);
   else if (url === "forward") await api.tabs.goForward(tab.id);
-  else await api.tabs.update(tab.id, { url: withScheme(url) });
+  else await api.tabs.update(tab.id, { url: target });
   const loadedUrl = await finished;
   if (!loadedUrl) {
     const now = await api.tabs.get(tab.id);

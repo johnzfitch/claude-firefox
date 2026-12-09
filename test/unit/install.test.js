@@ -312,6 +312,27 @@ test("uninstall removes the Claude Code entry, the manifest and the app director
   assert.equal(fs.existsSync(installed.manifestPath), false);
 });
 
+test("install creates an empty upload folder, and uninstall keeps it only if it holds files, and always keeps the folder list", async () => {
+  const home = tmp();
+  const options = { homeDir: home, platform: "linux", env: { PATH: "", npm_execpath: "/n/npm-cli.js" }, nodePath: "/usr/bin/node", packageRoot: REPO, claude: false };
+  const { appDir } = await install({ ...options, run: fakeRun().run });
+  const uploads = path.join(appDir, "uploads");
+  assert.deepEqual(fs.readdirSync(uploads), []);
+  const empty = await uninstall({ ...options, run: fakeRun().run });
+  assert.deepEqual(empty.kept, []);
+  assert.equal(fs.existsSync(appDir), false);
+
+  await install({ ...options, run: fakeRun().run });
+  fs.writeFileSync(path.join(uploads, "photo.png"), "png");
+  fs.writeFileSync(path.join(appDir, "upload-folders.json"), '{"folders": []}');
+  const result = await uninstall({ ...options, run: fakeRun().run });
+  assert.deepEqual(result.kept.sort(), [path.join(appDir, "upload-folders.json"), uploads].sort());
+  assert.deepEqual(fs.readdirSync(appDir).sort(), ["upload-folders.json", "uploads"]);
+  assert.deepEqual(fs.readdirSync(uploads), ["photo.png"]);
+  assert.equal(result.removed.includes(path.join(appDir, "app")), true);
+  assert.deepEqual(result.failed, []);
+});
+
 test("uninstall on Windows deletes the registry key, and --no-claude skips Claude Code", async () => {
   const local = tmp();
   const env = { PATH: binDir("claude.cmd"), PATHEXT: ".EXE;.CMD", LOCALAPPDATA: local, npm_execpath: "C:/npm/npm-cli.js" };

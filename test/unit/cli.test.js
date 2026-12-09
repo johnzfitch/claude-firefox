@@ -1,3 +1,4 @@
+import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -41,6 +42,7 @@ test("the install summary says what happened with Claude Code and shows the conf
   assert.match(registered, /^Installed Claude Code Bridge \(hardened fork\) \d+\.\d+\.\d+\n/);
   assert.match(registered, /App directory: {5}\/app\n/);
   assert.match(registered, /Native messaging: {2}\/m\.json\n/);
+  assert.ok(registered.includes(`  Upload folder:     ${path.join("/app", "uploads")} (file_upload reads only from here and the folders listed in ${path.join("/app", "upload-folders.json")})\n`));
   assert.match(registered, /Claude Code: registered the "claude-firefox" MCP server\./);
   assert.match(registered, /"command": "\/node"/);
   assert.match(registered, /npm run build/);
@@ -54,14 +56,18 @@ test("the install summary reports a failed Claude Code registration with the com
   assert.match(out, /Claude Code: registering the "claude-firefox" MCP server failed \(exit 1\)\. Register it with:\n {2}claude mcp add x/);
 });
 
-test("the install summary prints warnings right after the native messaging line", () => {
+test("the install summary prints warnings right after the paths", () => {
   const out = formatInstall({ appDir: "/app", manifestPath: "/m.json", warnings: ["one", "two"], claudeStatus: "registered", claudeCommand: "c", mcpConfig: {} });
-  assert.match(out, /Native messaging: {2}\/m\.json\nWarning: one\nWarning: two\n\nClaude Code:/);
+  assert.match(out, /Native messaging: {2}\/m\.json\n {2}Upload folder: [^\n]*\nWarning: one\nWarning: two\n\nClaude Code:/);
 });
 
 test("the uninstall summary lists what was removed", () => {
   assert.equal(formatUninstall({ removed: ["a", "b"], failed: [] }), "Removed:\n  a\n  b");
   assert.equal(formatUninstall({ removed: [], failed: [] }), "Nothing to remove: Claude Code Bridge (hardened fork) is not installed.");
+});
+
+test("the uninstall summary lists the upload files and settings it kept", () => {
+  assert.equal(formatUninstall({ removed: ["a"], failed: [], kept: ["/k"] }), "Removed:\n  a\nKept your upload files and settings (delete them yourself if you no longer need them):\n  /k");
 });
 
 test("the uninstall summary lists what could not be removed", () => {

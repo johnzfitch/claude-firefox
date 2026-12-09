@@ -1,6 +1,6 @@
 # Claude Code Bridge (hardened fork)
 
-A fork of [llyfn/claude-in-firefox](https://github.com/llyfn/claude-in-firefox) that you build and install from source, with no automatic updates. So far it changes only how the bridge is named and installed: it installs exactly the locked dependencies. Tighter limits on what Claude can reach are planned but not built yet; [PLAN.md](PLAN.md) tracks what's done. The fork uses its own add-on ID, native host name, app directory and MCP server name (`claude-firefox`), so it never collides with an upstream install.
+A fork of [llyfn/claude-in-firefox](https://github.com/llyfn/claude-in-firefox) that you build and install from source, with no automatic updates. So far it installs exactly the locked dependencies and narrows what Claude can reach: only web addresses, only files from folders you allow, and only its own session (see [What this fork limits](#what-this-fork-limits)). Controls only you can press, and a site blocklist, are planned; [PLAN.md](PLAN.md) tracks what's done. The fork uses its own add-on ID, native host name, app directory and MCP server name (`claude-firefox`), so it never collides with an upstream install.
 
 Let Claude Code drive your everyday Firefox: open tabs, click, type, read pages, fill forms, take screenshots, and read console and network logs.
 
@@ -31,6 +31,12 @@ Claude Code ──▶ claude-firefox mcp ──socket or pipe──▶ native ho
 - The window title, and the tab group when tab groups are on, name the session, for example `Claude · d42a`, and add `working` while Claude is acting or `stopped` after you press Stop.
 - A violet glow and a cursor show which tab Claude is working in.
 - On Windows the two halves of the bridge talk over a named pipe. Before using the pipe, the MCP server checks that the process at the other end holds a key that only your user account can read.
+
+## What this fork limits
+
+- **Web addresses only.** `navigate`, and a link Claude clicks that opens a new tab, can open only `http:`, `https:` and `about:blank` addresses. Firefox already refuses `file:`, `data:`, `javascript:` and privileged `about:` pages, but it lets the add-on open its own `moz-extension:` pages and `view-source:`; this fork refuses anything else whatever Firefox allows.
+- **Uploads from allowed folders only.** `file_upload` reads files only from the bridge's upload folder (`uploads` in the app directory; the installer prints its path) and folders you list in `upload-folders.json` beside it, for example `{"folders": ["C:\\Users\\you\\Documents\\to-share"]}`. Links and junctions are resolved first, so a link inside an allowed folder can't reach outside it. Uninstall keeps that list, and the upload folder if it holds files.
+- **One connection per session.** The native host ties each session to the connection that opened it. Upstream let any program on the pipe announce another session's ID, run calls in that session's window, read the results and end the session; here such a connection is refused. Malformed greetings and calls are refused too.
 
 ## Tools
 

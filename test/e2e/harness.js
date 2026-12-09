@@ -9,6 +9,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { IDENTITIES, IDENTITY_FLAG } from "../../host/src/identity.js";
 import { install, uninstall } from "../../host/src/install.js";
 import { bridgeAddress, useIdentity } from "../../host/src/paths.js";
+import { UPLOAD_CONFIG_FILE } from "../../host/src/uploads.js";
 import { startFixtures } from "./fixtures.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -199,7 +200,10 @@ async function stopWebExt(webExt, graceMs) {
 
 export async function startHarness() {
   if (!FIREFOX) throw new Error("Set FIREFOX_BIN to your Firefox binary (Developer Edition or Nightly).");
-  await install({ claude: false });
+  const { appDir } = await install({ claude: false });
+  // The test pages folder holds the upload test's sample file.
+  const uploadConfig = path.join(appDir, UPLOAD_CONFIG_FILE);
+  fs.writeFileSync(uploadConfig, JSON.stringify({ folders: [path.join(ROOT, "test", "e2e", "pages")] }));
   const address = bridgeAddress();
   if (await isLive(address)) throw new Error(`${address} is already served: another e2e run is still going.`);
   const extensionDir = buildTestExtension();
@@ -234,7 +238,9 @@ export async function startHarness() {
     fs.rmSync(downloads, { recursive: true, force: true });
     await waitFor(async () => !(await isLive(address)), 10_000, () => `${address} is still served after Firefox quit`);
     fs.rmSync(extensionDir, { recursive: true, force: true });
-    const { failed } = await uninstall({ claude: false });
+    fs.rmSync(uploadConfig, { force: true });
+    const { failed, kept } = await uninstall({ claude: false });
+    if (kept.length) failed.push(...kept.map((item) => ({ path: item, error: "kept" })));
     if (failed.length) throw new Error(`Could not remove the test bridge: ${failed.map((f) => `${f.path}: ${f.error}`).join("; ")}`);
   };
   const connect = async () => {

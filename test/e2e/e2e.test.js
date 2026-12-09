@@ -76,6 +76,16 @@ describe("tabs and navigation", () => {
     assert.match(textOf(r), /Valid tab IDs: \d+/);
   });
 
+  test("navigate refuses addresses that are not http or https, including the add-on's own pages", async () => {
+    const tabId = await openTab("/basic.html");
+    for (const [url, scheme] of [["moz-extension://00000000-0000-0000-0000-000000000000/manifest.json", "moz-extension:"], ["view-source:https://example.com/", "view-source:"], ["file:///C:/Windows/win.ini", "file:"]]) {
+      const r = await h.call("navigate", { tabId, url });
+      assert.equal(r.isError, true, url);
+      assert.equal(textOf(r), `navigate: only http and https addresses can be opened, not ${scheme}`);
+    }
+    assert.match(textOf(await h.call("get_page_text", { tabId })), /Basic/);
+  });
+
   test("resize_window resizes the tab's window", async () => {
     const tabId = await openTab("/basic.html");
     assert.equal(textOf(await h.call("resize_window", { tabId, width: 1280, height: 900 })), "Resized window to 1280x900");
@@ -333,6 +343,15 @@ describe("file_upload and browser_batch", () => {
     const sample = fileURLToPath(new URL("./pages/upload-sample.txt", import.meta.url));
     assert.match(textOf(await h.call("file_upload", { tabId, ref, paths: [sample] })), /^Uploaded 1 file\(s\) to ref_\d+: upload-sample\.txt$/);
     assert.match(textOf(await h.call("get_page_text", { tabId })), /upload-sample\.txt 13 text\/plain/);
+  });
+
+  test("file_upload refuses a file outside the allowed folders", async () => {
+    const tabId = await openTab("/upload.html");
+    const ref = /button "Attachment" \[(ref_\d+)\]/.exec(textOf(await h.call("read_page", { tabId })))[1];
+    const outside = fileURLToPath(new URL("../../package.json", import.meta.url));
+    const r = await h.call("file_upload", { tabId, ref, paths: [outside] });
+    assert.equal(r.isError, true);
+    assert.match(textOf(r), /is outside the folders files can be uploaded from/);
   });
 
   test("browser_batch runs steps in order and stops at the first error", async () => {

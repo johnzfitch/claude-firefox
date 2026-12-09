@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-This is a fork of [llyfn/claude-in-firefox](https://github.com/llyfn/claude-in-firefox). If a vulnerability also affects upstream, report it privately with **Report a vulnerability** on [upstream's Security tab](https://github.com/llyfn/claude-in-firefox/security). For one that only affects this fork's own changes, use [this repository's Security tab](https://github.com/johnzfitch/claude-firefox/security) once private reporting is turned on there; it is off as of 2026-12-08. Do not open a public issue, pull request or discussion about one.
+This is a fork of [llyfn/claude-in-firefox](https://github.com/llyfn/claude-in-firefox). If a vulnerability also affects upstream, report it privately with **Report a vulnerability** on [upstream's Security tab](https://github.com/llyfn/claude-in-firefox/security). For one that only affects this fork's own changes, use **Report a vulnerability** on [this repository's Security tab](https://github.com/johnzfitch/claude-firefox/security). Do not open a public issue, pull request or discussion about one.
 
 ## Supported versions
 
