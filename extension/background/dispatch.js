@@ -1,6 +1,9 @@
 import { STOPPED_MESSAGE } from "./control.js";
 
-export function createDispatcher({ tools, sessions, activity, control, dialogs, send }) {
+// ownOrigin is the add-on's own address prefix, as runtime.getURL("") gives it. Its pages hold the controls only the user may press.
+export function createDispatcher({ tools, sessions, activity, control, dialogs, send, ownOrigin, approval }) {
+  if (!ownOrigin) throw new Error("createDispatcher needs the add-on's own origin");
+  if (!approval) throw new Error("createDispatcher needs the session approval");
   const tabQueues = new Map();
 
   function enqueue(tabId, fn) {
@@ -15,6 +18,8 @@ export function createDispatcher({ tools, sessions, activity, control, dialogs, 
   async function execute({ sessionId, tool, args = {} }) {
     const def = tools[tool];
     if (!def) throw new Error(`Unknown tool: ${tool}`);
+    // Before control.run, whose Stop check loads the session's restored windows.
+    approval.check(sessionId);
     return control.run(sessionId, (signal) => {
       if (!def.tabScoped) return def.run({ sessionId, args, signal });
       const tabId = typeof args.tabId === "string" && /^\d+$/.test(args.tabId) ? Number(args.tabId) : args.tabId;
@@ -22,6 +27,8 @@ export function createDispatcher({ tools, sessions, activity, control, dialogs, 
       return enqueue(tabId, async () => {
         if (signal.aborted) throw new Error(STOPPED_MESSAGE);
         const tab = await sessions.ownedTab(sessionId, tabId);
+        // Firefox already keeps the add-on's scripts out of its own pages; this also covers the calls that need no script.
+        if (String(tab.url ?? "").startsWith(ownOrigin)) throw new Error(`${tool}: tab ${tabId} shows one of this add-on's own pages, which Claude can't use. Use another tab.`);
         await sessions.activate(tab);
         activity.start(tab.id);
         try {
@@ -37,13 +44,15 @@ export function createDispatcher({ tools, sessions, activity, control, dialogs, 
   }
 
   async function notes({ sessionId, tool }) {
-    if (tool === "tabs_context") return [];
+    if (tool === "tabs_context" || !approval.isAllowed(sessionId)) return [];
     const changes = await sessions.tabChanges(sessionId).catch(() => "");
     return changes ? [{ type: "text", text: changes }] : [];
   }
 
   return async function dispatch(msg) {
     if (msg.type === "session_closed") {
+      // Forgotten before the first await, so a call for the same ID that arrives meanwhile is asked about again.
+      approval.forget(msg.sessionId);
       await control.close(msg.sessionId);
       return;
     }

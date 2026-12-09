@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Allow a Claude session?</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif; }
+  body { margin: 0; padding: 18px 20px; }
+  h1 { font-size: 17px; margin: 0 0 10px; }
+  p { margin: 0 0 10px; }
+  #tag { font-weight: 650; }
+  .buttons { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
+  button { font: inherit; padding: 6px 16px; border-radius: 6px; }
+  #allow { font-weight: 650; }
+  #status:empty { display: none; }
+</style>
+<h1>Allow <span id="tag">a Claude session</span> to use Firefox?</h1>
+<p>A program on this computer asked to drive Firefox as a Claude Code session. If you just asked Claude Code to use the browser, this is probably it, but any program on this computer can ask, so the add-on can't check.</p>
+<p>If you allow it, it gets its own window or tab group marked with this name, and can use the sites you're signed in to there. The toolbar button stops it at any time.</p>
+<p id="status" role="status"></p>
+<div class="buttons">
+  <button type="button" id="deny">Deny</button>
+  <button type="button" id="allow" disabled>Allow</button>
+</div>
+<script src="approve.js"></script>

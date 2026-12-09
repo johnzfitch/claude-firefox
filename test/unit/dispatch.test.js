@@ -12,8 +12,10 @@ function setup(tools, ownedTab = async (_sessionId, tabId) => ({ id: tabId, url:
   const activity = { start: (id) => events.push(["start", id]), end: (id) => events.push(["end", id]) };
   const dialogs = { take: (tabId, sessionId) => (tabId === 5 && sessionId === "s" ? ['Dialog: alert("Hi") → dismissed'] : []) };
   const sessions = { ownedTab, activate: async (tab) => activated.push(tab.id), tabChanges: async () => changes, close: async (id) => closed.push(id) };
-  return { dispatch: createDispatcher({ tools, sessions, activity, control: { run: (_id, fn) => fn(new AbortController().signal), close: async (id) => closed.push(id) }, dialogs, send: (m) => sent.push(m) }), sent, closed, events, activated };
+  return { dispatch: createDispatcher({ tools, sessions, activity, control: { run: (_id, fn) => fn(new AbortController().signal), close: async (id) => closed.push(id) }, dialogs, send: (m) => sent.push(m), ownOrigin: OWN, approval: ALLOW_ALL }), sent, closed, events, activated };
 }
+const OWN = "moz-extension://0b0f6d2e-1111-4111-8111-000000000001/";
+const ALLOW_ALL = { check() {}, isAllowed: () => true, forget() {} };
 const call = (tool, args = {}, id = "1:1") => ({ type: "call", id, sessionId: "s", tool, args });
 
 test("string results become text content carrying the call id", async () => {
@@ -52,6 +54,21 @@ test("ownership failures are errors and never start the indicator", async () => 
   assert.equal(sent[0].isError, true);
   assert.match(sent[0].content[0].text, /Valid tab IDs: 5/);
   assert.deepEqual(events, []);
+});
+
+test("tab-scoped calls are refused on the add-on's own pages, before the tab is touched", async () => {
+  let ran = false;
+  const onOwnPage = async (_sessionId, tabId) => ({ id: tabId, url: `${OWN}approve/approve.html`, active: false });
+  const { dispatch, sent, events, activated } = setup({ look: { tabScoped: true, run: async () => { ran = true; return "ok"; } } }, onOwnPage);
+  await dispatch(call("look", { tabId: 5 }));
+  assert.equal(sent[0].isError, true);
+  assert.equal(sent[0].content[0].text, "look: tab 5 shows one of this add-on's own pages, which Claude can't use. Use another tab.");
+  assert.deepEqual([ran, events, activated], [false, [], []]);
+});
+
+test("the dispatcher can't be made without the add-on's own origin", () => {
+  assert.throws(() => createDispatcher({ tools: {}, sessions: {}, activity: {}, control: {}, dialogs: {}, send: () => {}, approval: ALLOW_ALL }), /own origin/);
+  assert.throws(() => createDispatcher({ tools: {}, sessions: {}, activity: {}, control: {}, dialogs: {}, send: () => {}, ownOrigin: OWN }), /approval/);
 });
 
 test("numeric-string tab IDs are accepted and missing ones rejected", async () => {
@@ -118,7 +135,7 @@ test("Stop rejects the running and queued calls of the session with one result e
   const ran = [];
   const tools = { slow: { tabScoped: true, run: ({ args, signal }) => { ran.push(args.n); return new Promise((resolve) => signal.addEventListener("abort", () => resolve("late"), { once: true })); } } };
   const sent = [];
-  const dispatch = createDispatcher({ tools, sessions, activity: { start() {}, end() {} }, control, dialogs: { take: () => [] }, send: (m) => sent.push(m) });
+  const dispatch = createDispatcher({ tools, sessions, activity: { start() {}, end() {} }, control, dialogs: { take: () => [] }, send: (m) => sent.push(m), ownOrigin: OWN, approval: ALLOW_ALL });
   const first = dispatch(call("slow", { tabId: 1, n: 1 }, "1:1"));
   const second = dispatch(call("slow", { tabId: 1, n: 2 }, "1:2"));
   await new Promise((resolve) => setImmediate(resolve));
@@ -147,7 +164,7 @@ test("a call that Stop rejected leaves its dialog reports for the next call", as
     look: { tabScoped: true, run: async () => "ok" },
   };
   const sent = [];
-  const dispatch = createDispatcher({ tools, sessions, activity: { start() {}, end() {} }, control, dialogs, send: (m) => sent.push(m) });
+  const dispatch = createDispatcher({ tools, sessions, activity: { start() {}, end() {} }, control, dialogs, send: (m) => sent.push(m), ownOrigin: OWN, approval: ALLOW_ALL });
   const running = dispatch(call("slow", { tabId: 1 }, "1:1"));
   await new Promise((resolve) => setImmediate(resolve));
   dialogs.add(1, "s", { kind: "alert", message: "Saved", answer: null });
@@ -166,4 +183,34 @@ test("dialog reports are added only to calls that own the tab", async () => {
   const denied = setup(tools, async () => { throw new Error("Tab 5 is not in this session's window. Valid tab IDs: 1"); });
   await denied.dispatch(call("look", { tabId: 5 }));
   assert.deepEqual(denied.sent[0].content.map((b) => b.text), ["Tab 5 is not in this session's window. Valid tab IDs: 1"]);
+});
+
+test("a session that isn't allowed gets the approval error, and nothing of the call runs", async () => {
+  const sent = [];
+  const touched = [];
+  const approval = { check: (id) => { touched.push(`check ${id}`); throw new Error("waiting"); }, isAllowed: () => false, forget() {} };
+  const sessions = { tabChanges: async () => { touched.push("tabChanges"); return "Tabs changed: x"; } };
+  const control = { run: async () => { touched.push("control.run"); } };
+  const tools = { look: { tabScoped: true, run: async () => { touched.push("run"); return "ok"; } }, list: { tabScoped: false, run: async () => { touched.push("run"); return "ok"; } } };
+  const dispatch = createDispatcher({ tools, sessions, activity: {}, control, dialogs: {}, send: (m) => sent.push(m), ownOrigin: OWN, approval });
+  await dispatch(call("look", { tabId: 5 }));
+  await dispatch(call("list"));
+  assert.deepEqual(sent.map((m) => [m.isError, m.content.map((c) => c.text)]), [[true, ["waiting"]], [true, ["waiting"]]]);
+  assert.deepEqual(touched, ["check s", "check s"]);
+});
+
+test("session_closed forgets the approval before anything else is awaited", async () => {
+  const log = [];
+  let release;
+  const control = { close: async () => { log.push("close"); await new Promise((resolve) => { release = resolve; }); }, run: (_id, fn) => fn(new AbortController().signal) };
+  const approval = { check: () => { log.push("check"); throw new Error("waiting"); }, isAllowed: () => false, forget: (id) => log.push(`forget ${id}`) };
+  const sent = [];
+  const dispatch = createDispatcher({ tools: { list: { tabScoped: false, run: async () => "ok" } }, sessions: {}, activity: {}, control, dialogs: {}, send: (m) => sent.push(m), ownOrigin: OWN, approval });
+  const closing = dispatch({ type: "session_closed", sessionId: "s" });
+  // A call for the same ID that the host sent right after.
+  await dispatch(call("list"));
+  assert.deepEqual(log, ["forget s", "close", "check"]);
+  assert.equal(sent[0].isError, true);
+  release();
+  await closing;
 });

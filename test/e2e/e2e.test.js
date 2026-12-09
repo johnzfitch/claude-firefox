@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { APPROVAL_PAGE, DENIED_MESSAGE, WAITING_MESSAGE } from "../../extension/background/approval.js";
 import { STOPPED_MESSAGE } from "../../extension/background/control.js";
+import { TOOLS } from "../../host/src/tools.js";
 import { imagesOf, startHarness, textOf } from "./harness.js";
 
 let h;
@@ -521,3 +523,71 @@ describe("trusted input through WebDriver BiDi", () => {
     }
   });
 });
+
+describe("session approval", () => {
+  const SAMPLE = fileURLToPath(new URL("./pages/upload-sample.txt", import.meta.url));
+  // Enough arguments for each tool to get past the MCP server's own checks and reach Firefox.
+  const ARGS = {
+    tabs_context: { createIfEmpty: true },
+    tabs_create: {},
+    tabs_close: { tabId: 1 },
+    navigate: { url: "https://example.com/", tabId: 1 },
+    computer: { action: "screenshot", tabId: 1 },
+    read_page: { tabId: 1 },
+    find: { query: "button", tabId: 1 },
+    form_input: { ref: "ref_1", value: "x", tabId: 1 },
+    get_page_text: { tabId: 1 },
+    read_console_messages: { tabId: 1 },
+    read_network_requests: { tabId: 1 },
+    resize_window: { width: 800, height: 600, tabId: 1 },
+    file_upload: { paths: [SAMPLE], ref: "ref_1", tabId: 1 },
+    browser_batch: { actions: [{ name: "read_page", input: { tabId: 1 } }] },
+  };
+  const promptOpen = async () => (await h.bidi.send("browsingContext.getTree", { maxDepth: 0 })).contexts.some((c) => c.url.includes(APPROVAL_PAGE));
+
+  test("a session that isn't allowed gets an error from every tool, and after Deny it stays refused", async () => {
+    assert.deepEqual(Object.keys(ARGS).sort(), TOOLS.map((t) => t.name).sort());
+    const other = await h.connect({ approve: false });
+    try {
+      for (const [name, args] of Object.entries(ARGS)) {
+        const result = await other.call(name, args);
+        assert.equal(result.isError, true, name);
+        assert.ok(textOf(result).includes(WAITING_MESSAGE), `${name}: ${textOf(result)}`);
+      }
+      await h.bidi.answerApproval(false);
+      for (const [name, args] of Object.entries(ARGS)) {
+        const result = await other.call(name, args);
+        assert.equal(result.isError, true, name);
+        assert.ok(textOf(result).includes(DENIED_MESSAGE), `${name}: ${textOf(result)}`);
+      }
+      assert.equal(await promptOpen(), false);
+    } finally {
+      await other.close();
+    }
+  });
+
+  test("closing the approval window without answering denies the session", async () => {
+    const other = await h.connect({ approve: false });
+    try {
+      assert.match(textOf(await other.call("tabs_context", { createIfEmpty: true })), /waiting for the user to allow it/);
+      let context = null;
+      await eventually(async () => {
+        context = (await h.bidi.send("browsingContext.getTree", { maxDepth: 0 })).contexts.find((c) => c.url.includes(APPROVAL_PAGE))?.context;
+        assert.ok(context);
+      });
+      await h.bidi.send("browsingContext.close", { context });
+      await eventually(async () => assert.match(textOf(await other.call("tabs_context", { createIfEmpty: true })), /did not allow this session/));
+    } finally {
+      await other.close();
+    }
+  });
+
+  test("an allowed session works, and its approval ends with its connection", async () => {
+    const other = await h.connect();
+    const opened = await other.call("tabs_context", { createIfEmpty: true });
+    assert.equal(opened.isError, false, textOf(opened));
+    await other.close();
+    assert.equal(await promptOpen(), false);
+  });
+});
+

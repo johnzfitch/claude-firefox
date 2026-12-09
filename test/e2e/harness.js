@@ -7,8 +7,10 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { IDENTITIES, IDENTITY_FLAG } from "../../host/src/identity.js";
+import { APPROVAL_PAGE, WAITING_MESSAGE } from "../../extension/background/approval.js";
 import { install, uninstall } from "../../host/src/install.js";
 import { bridgeAddress, useIdentity } from "../../host/src/paths.js";
+import { CLAUDE_CODE_CLIENT } from "../../host/src/mcp-server.js";
 import { UPLOAD_CONFIG_FILE } from "../../host/src/uploads.js";
 import { startFixtures } from "./fixtures.js";
 
@@ -172,6 +174,21 @@ async function connectBidi(port) {
       const actions = [{ type: "pointerMove", x: Math.round(x), y: Math.round(y), origin: "viewport" }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }];
       return send("input.performActions", { context, actions: [{ type: "pointer", id: "mouse", parameters: { pointerType: "mouse" }, actions }] });
     },
+    // Presses Allow or Deny in the session approval window with trusted input, and waits for the window to close.
+    async answerApproval(allow = true) {
+      let context = null;
+      const promptContext = async () => (await send("browsingContext.getTree", { maxDepth: 0 })).contexts.find((c) => c.url.includes(APPROVAL_PAGE))?.context ?? null;
+      await waitFor(async () => (context = await promptContext()) !== null, 10_000, () => "No session approval window opened");
+      const button = allow ? "allow" : "deny";
+      // Allow is enabled a second after its window comes to the front.
+      await waitFor(async () => plain(await script("script.evaluate", { expression: `!document.getElementById("${button}").disabled`, target: { context } })), 10_000, () => `${button} never became enabled`);
+      const fn = "(el) => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }";
+      const id = (await send("browsingContext.locateNodes", { context, locator: { type: "css", value: `#${button}` } })).nodes[0].sharedId;
+      const [x, y] = plain(await script("script.callFunction", { functionDeclaration: fn, arguments: [{ sharedId: id }], target: { context } }));
+      const actions = [{ type: "pointerMove", x: Math.round(x), y: Math.round(y), origin: "viewport" }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }];
+      await send("input.performActions", { context, actions: [{ type: "pointer", id: "mouse", parameters: { pointerType: "mouse" }, actions }] });
+      await waitFor(async () => (await promptContext()) !== context, 10_000, () => "The approval window stayed open after the click");
+    },
     // Quits Firefox, which ends web-ext too. Windows has no SIGINT to send web-ext instead.
     async close() {
       await send("browser.close", {}, 5_000).catch(() => {});
@@ -241,7 +258,12 @@ export async function startHarness() {
     "--pref", "media.gmp-manager.updateEnabled=false",
     // The Remote Agent's recommended prefs would change focus handling, popup blocking and background throttling, which these tests rely on.
     `--arg=--remote-debugging-port=${bidiPort}`, "--pref", "remote.prefs.recommended=false",
-  ], { stdio: ["ignore", "pipe", "pipe"] });
+  ], {
+    stdio: ["ignore", "pipe", "pipe"],
+    // Lets WebDriver BiDi reach the add-on's own pages, so the tests can press Allow there with trusted input.
+    // Set for this test Firefox only.
+    env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" },
+  });
   let output = "";
   webExt.stdout.on("data", (d) => { output += d; });
   webExt.stderr.on("data", (d) => { output += d; });
@@ -261,15 +283,20 @@ export async function startHarness() {
     if (kept.length) failed.push(...kept.map((item) => ({ path: item, error: "kept" })));
     if (failed.length) throw new Error(`Could not remove the test bridge: ${failed.map((f) => `${f.path}: ${f.error}`).join("; ")}`);
   };
-  const connect = async () => {
-    const client = new Client({ name: "e2e", version: "0.0.0" });
+  // A new session must be allowed in Firefox first; connect does that unless asked not to.
+  const connect = async ({ approve = true } = {}) => {
+    // The bridge serves only a client that names itself Claude Code.
+    const client = new Client({ name: CLAUDE_CODE_CLIENT, version: "0.0.0" });
     // The installed copy, with only its production dependencies, is what Claude Code runs.
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(installedDir, "host", "src", "cli.js"), "mcp", `${IDENTITY_FLAG}${TEST.name}`] }));
     clients.push(client);
-    return {
-      call: (name, args = {}) => client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 }),
-      close: () => client.close(),
-    };
+    const call = (name, args = {}) => client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 });
+    if (approve) {
+      const first = await call("tabs_context", {});
+      if (!textOf(first).includes(WAITING_MESSAGE)) throw new Error(`A new session was not asked about: ${textOf(first)}`);
+      await bidi.answerApproval(true);
+    }
+    return { call, close: () => client.close() };
   };
 
   let main;

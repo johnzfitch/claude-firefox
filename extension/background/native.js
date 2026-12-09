@@ -1,6 +1,6 @@
 import { createReassembler } from "./reassemble.js";
 
-export function connectNative({ api, name, onMessage }) {
+export function connectNative({ api, name, onMessage, onDisconnect = () => {} }) {
   const reassembler = createReassembler();
   let port = null;
   let delay = 1000;
@@ -15,6 +15,7 @@ export function connectNative({ api, name, onMessage }) {
     port.onDisconnect.addListener((p) => {
       console.warn(`${api.runtime.getManifest().name}: native host disconnected (${p.error?.message ?? "closed"}); retrying in ${delay / 1000}s`);
       port = null;
+      onDisconnect();
       setTimeout(connect, delay);
       delay = Math.min(delay * 2, 30_000);
     });

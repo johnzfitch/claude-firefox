@@ -25,6 +25,9 @@ export const REFUSAL_MESSAGES = {
   bad_call_id: "this server sent a call with an invalid id",
   malformed_frame: "this server sent a malformed message",
 };
+// The name Claude Code gives itself in the MCP handshake. Any program can send it, so this only stops accidental use.
+export const CLAUDE_CODE_CLIENT = "claude-code";
+export const notClaudeCodeMessage = (name) => `This bridge only serves Claude Code, and this MCP client named itself ${JSON.stringify(String(name ?? "nothing").slice(0, 64))}. Remove claude-firefox from this client's MCP servers, or use Claude Code.`;
 const UNVERIFIED_HOST_MESSAGE = "The process serving the bridge pipe could not prove that it holds the key in pipe-key, so another program may be using the pipe name.";
 
 const MIME_TYPES = {
@@ -211,6 +214,9 @@ export function createMcpServer({ bridge, uploadFolders: folders }) {
   const server = new Server({ name: IDENTITY.mcpName, version: PACKAGE_VERSION }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+    // Checked before the bridge is touched, so another client never opens a session in Firefox.
+    const client = server.getClientVersion()?.name;
+    if (client !== CLAUDE_CODE_CLIENT) return { content: [{ type: "text", text: notClaudeCodeMessage(client) }], isError: true };
     try {
       return await callTool(bridge, params.name, params.arguments ?? {}, { uploadFolders: folders });
     } catch (err) {

@@ -1,6 +1,7 @@
 const COLORS = ["orange", "blue", "green", "purple", "cyan", "pink", "yellow", "red"];
 const KEY = "claudeSession";
 const STATUS_SUFFIX = { new: "", busy: " · working", idle: "" };
+export const tagOf = (sessionId) => `Claude · ${sessionId.slice(0, 4)}`;
 export const NO_SESSION_MESSAGE = "This session has no window yet. Call tabs_context with createIfEmpty: true first.";
 export const NEEDS_GROUPS_MESSAGE = "Claude sessions in this browser need tab groups. Set browser.tabs.groups.enabled to true in about:config.";
 
@@ -12,7 +13,6 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false } = {
   let opening = Promise.resolve();
   let nextColor = 0;
 
-  const tagOf = (sessionId) => `Claude · ${sessionId.slice(0, 4)}`;
   const labelOf = (rec) => `${tagOf(rec.id)}${rec.stopped ? " · stopped" : STATUS_SUFFIX[rec.status]}`;
 
   // Firefox may leave the tab group APIs undefined instead of rejecting when groups are disabled.

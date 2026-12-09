@@ -6,7 +6,9 @@ import net from "node:net";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { encode, onMessages } from "../../host/src/framing.js";
-import { BridgeClient, NOT_CONNECTED_MESSAGE, REFUSAL_MESSAGES, callTool } from "../../host/src/mcp-server.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { BridgeClient, CLAUDE_CODE_CLIENT, NOT_CONNECTED_MESSAGE, REFUSAL_MESSAGES, callTool, createMcpServer, notClaudeCodeMessage } from "../../host/src/mcp-server.js";
 import { REFUSALS, startNativeHost } from "../../host/src/native-host.js";
 import { uploadFolders } from "../../host/src/uploads.js";
 import { TOOLS } from "../../host/src/tools.js";
@@ -377,4 +379,34 @@ test("after its connection drops, the client reconnects to the real native host 
   }
   assert.equal(forwarded.filter((m) => m.type === "call").length, 20);
   assert.equal(forwarded.filter((m) => m.type === "call").every((m) => m.sessionId === SESSION), true);
+});
+
+async function mcpClientNamed(name, bridge) {
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await createMcpServer({ bridge, uploadFolders: () => [] }).connect(serverSide);
+  const client = new Client({ name, version: "1.0.0" });
+  await client.connect(clientSide);
+  return client;
+}
+
+test("tool calls are answered only for a client that named itself Claude Code, and others never reach the bridge", async (t) => {
+  const calls = [];
+  const bridge = { call: async (tool, args) => { calls.push(tool); return { content: [{ type: "text", text: `ran ${tool}` }], isError: false }; } };
+  const other = await mcpClientNamed("some-other-client", bridge);
+  t.after(() => other.close());
+  assert.equal((await other.listTools()).tools.length > 0, true);
+  const refused = await other.callTool({ name: "tabs_context", arguments: {} });
+  assert.deepEqual([refused.isError, refused.content[0].text], [true, notClaudeCodeMessage("some-other-client")]);
+  assert.deepEqual(calls, []);
+  const claude = await mcpClientNamed(CLAUDE_CODE_CLIENT, bridge);
+  t.after(() => claude.close());
+  const answered = await claude.callTool({ name: "tabs_context", arguments: {} });
+  assert.deepEqual([answered.isError, answered.content[0].text], [false, "ran tabs_context"]);
+  assert.deepEqual(calls, ["tabs_context"]);
+});
+
+test("the refusal quotes at most 64 characters of the client's name", () => {
+  const long = "x".repeat(500);
+  assert.match(notClaudeCodeMessage(long), new RegExp(`named itself "x{64}"\\.`));
+  assert.match(notClaudeCodeMessage(undefined), /named itself "nothing"\./);
 });

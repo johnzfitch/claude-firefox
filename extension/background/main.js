@@ -1,4 +1,5 @@
 import { createActivity } from "./activity.js";
+import { createApproval } from "./approval.js";
 import { createCapture } from "./capture.js";
 import { createContent } from "./content.js";
 import { createControl } from "./control.js";
@@ -24,6 +25,7 @@ const activity = createActivity({ api, content });
 const capture = createCapture({ api, content });
 const presence = createPresence({ api, content, sessions });
 const control = createControl({ sessions, onChange: (sessionId) => presence.refreshSession(sessionId), onClosed: (tabs) => presence.refreshTabs(tabs) });
+const approval = createApproval({ api });
 const store = createLogStore();
 const dialogs = createDialogLog();
 installLogListeners(api, store);
@@ -34,10 +36,14 @@ api.tabs.onCreated.addListener((tab) => {
 });
 api.tabs.onRemoved.addListener((tabId) => dialogs.removeTab(tabId));
 api.windows.onRemoved.addListener((windowId) => {
+  approval.windowRemoved(windowId);
   sessions.windowRemoved(windowId).then((tabs) => presence.refreshTabs(tabs)).catch(() => {});
 });
 api.runtime.onMessage.addListener((msg, sender) => {
   if (!sender.tab) return undefined;
+  // approval checks that these come from its own page in the prompt's tab.
+  if (msg?.type === "approval.query") return approval.query(sender);
+  if (msg?.type === "approval.decide") return approval.decide(sender, msg.allow);
   if (msg?.type === "dialog") {
     sessions.sessionOfTab(sender.tab).then((sessionId) => {
       if (sessionId) dialogs.add(sender.tab.id, sessionId, msg);
@@ -62,5 +68,5 @@ const tools = {
 };
 
 let native = null;
-const dispatch = createDispatcher({ tools, sessions, activity, control, dialogs, send: (msg) => native.send(msg) });
-native = connectNative({ api, name: HOST_NAME, onMessage: dispatch });
+const dispatch = createDispatcher({ tools, sessions, activity, control, dialogs, approval, send: (msg) => native.send(msg), ownOrigin: api.runtime.getURL("") });
+native = connectNative({ api, name: HOST_NAME, onMessage: dispatch, onDisconnect: () => approval.forgetAll() });
