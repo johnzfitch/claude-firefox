@@ -31,7 +31,7 @@ export function createApproval({ api }) {
     if (prompt) return;
     const sessionId = queue.shift();
     if (sessionId === undefined) return;
-    const window = api.windows.create({ type: "popup", url: pageUrl, width: 460, height: 300 }).catch(() => null);
+    const window = api.windows.create({ type: "popup", url: pageUrl, width: 480, height: 400 }).catch(() => null);
     const current = (prompt = { sessionId, window, windowId: null, tabId: null });
     window.then((win) => {
       if (prompt !== current) return;

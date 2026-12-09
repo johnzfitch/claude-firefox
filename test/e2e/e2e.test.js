@@ -593,6 +593,12 @@ describe("session approval", () => {
         assert.ok(context);
         assert.equal(await h.bidi.evaluate(context, `document.getElementById("allow").disabled`), false);
       });
+      // The prompt names the session and the current Stop shortcut, and fits its window without scrolling.
+      const [text, shortcut, fits] = await h.bidi.evaluate(context, `[document.body.innerText, document.getElementById("shortcut").textContent, document.documentElement.scrollHeight <= innerHeight]`);
+      assert.match(text, /Allow Claude · [0-9a-f]{4} to use Firefox\?/);
+      assert.match(text, /Make sure you just asked Claude to use this browser\./);
+      assert.equal(shortcut, "Alt + Shift + . (Period)");
+      assert.equal(fits, true);
       await h.bidi.evaluate(context, `(() => { const allow = document.getElementById("allow"); allow.click(); allow.dispatchEvent(new MouseEvent("click", { bubbles: true })); return true; })()`);
       await new Promise((resolve) => setTimeout(resolve, 500));
       assert.equal(await promptOpen(), true);

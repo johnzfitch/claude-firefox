@@ -39,6 +39,13 @@
   window.addEventListener("blur", () => { clearTimeout(timer); allow.disabled = true; });
   arm();
 
+  // Show the Stop shortcut as it is now, in case the user changed it in Manage Extension Shortcuts.
+  const KEY_NAMES = { Period: ". (Period)", Comma: ", (Comma)", MacCtrl: "Ctrl", Ctrl: navigator.platform.startsWith("Mac") ? "Command" : "Ctrl", Alt: navigator.platform.startsWith("Mac") ? "Option" : "Alt" };
+  browser.commands.getAll().then((commands) => {
+    const shortcut = commands.find((c) => c.name === "stop-all")?.shortcut;
+    document.getElementById("shortcut").textContent = shortcut ? shortcut.split("+").map((key) => KEY_NAMES[key] ?? key).join(" + ") : "(no shortcut is set)";
+  }, () => {});
+
   browser.runtime.sendMessage({ type: "approval.query" }).then((request) => {
     if (request) document.getElementById("tag").textContent = request.tag;
     else close("This request is no longer open.");
