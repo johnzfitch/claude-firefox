@@ -1,0 +1,148 @@
+# Plan: a hardened fork of claude-in-firefox for Firefox Nightly
+
+Written 2026-12-08. Base: `llyfn/claude-in-firefox` at commit `989e483` (v0.4.0, MIT). Fork: [johnzfitch/claude-firefox](https://github.com/johnzfitch/claude-firefox) (public), working branch `hardened`.
+
+## Goal
+
+Claude Code drives your everyday Firefox Nightly through an add-on and bridge that you built from source you have read, with no automatic updates from anyone else, and with tighter limits on what Claude can reach than upstream has.
+
+## What changed since the first report
+
+I have now read all of the add-on and bridge source (about 3,300 lines; not the tests). Four things I said earlier were wrong or too strong:
+
+1. **"Require the secret key from every client" would not help.** The key is a file your own account can read, so any program running as you could read it too. The real weaknesses are different: the bridge lets a client name any session ID, and nothing in Firefox asks you before a new session starts. Phase 2 and 3 fix those.
+2. **Attaching to an existing session needs its full ID.** That ID is random and not shown anywhere (the window title shows 4 characters). The realistic misuse is a program opening its *own* session, which appears as a new window behind yours.
+3. **Confirmation popups can't be forwarded to Claude as a question.** `confirm()` must answer immediately. The workable design is: answer Cancel by default, tell Claude, and let Claude opt in to OK for one specific action.
+4. **A local install does not pin dependencies today.** The installer packs the project and runs `npm install`, which ignores the lockfile, so the 94 packages behind the one direct dependency (the MCP SDK) are resolved fresh each time. Phase 1 changes the install to use the locked versions.
+
+One thing I found that I had not reported: `navigate` passes `file:`, `javascript:`, `data:` and `moz-extension:` URLs straight to Firefox and relies on Firefox to refuse them. Phase 2 limits it to http and https.
+
+## Decisions
+
+Answered 2026-12-08 (2, 3 and 4 refined later the same day). The original options and recommendations are kept for reference.
+
+| # | Decision | Recommendation at the time | Decided |
+|---|---|---|---|
+| 1 | **How the add-on gets into your daily Nightly.** (a) Turn off signature checks in your daily profile (`xpinstall.signatures.required=false`), which applies to every add-on. (b) Have Mozilla sign it as an unlisted add-on, which uploads the code to Mozilla and needs an AMO account, and must be redone for each version. | (b) for daily use, so signature checks stay on. During development use a temporary add-on in a separate profile, which needs neither. | **(a)**: signature checks are off in the daily Nightly profile. |
+| 2 | **Approve each new Claude session with a click in Firefox?** One click per Claude Code session that uses the browser. It stops other local programs from driving your browser silently. It does not stop real malware, which can read your cookies directly. | Yes, with a setting to turn it off. | **Yes, both layers:** the bridge only serves Claude Code, *and* each session needs your click in Firefox. The first layer stops accidents only (any program running as you can claim to be Claude Code); the click is the real gate. |
+| 3 | **Starting blocklist.** Sites Claude may never read or act on. | Your bank(s), email, password manager, and cloud/registrar consoles. I need the actual domains from you. | **Managed in the extension:** add and remove sites on the settings page. Ships empty. |
+| 4 | **Report issues upstream?** So far neither is shown to be exploitable: the session issue needs a random ID, and Firefox may refuse the risky URL types on its own. | Test both in Phase 2 and report only what I can demonstrate, privately through the repo's Security tab. I won't contact anyone without your go-ahead. | **Yes.** Don't wait for the report before publishing: everything goes to the public fork as it's done. |
+| 5 | **Where the fork lives.** Local git repo only, or also a private GitHub repo. | Local only to start. | **Public fork** `johnzfitch/claude-firefox`. Created 2026-12-08. |
+
+Nothing in Phase 0 or 1 depends on these.
+
+## Phase 0: baseline (small)
+
+- Get the code at `989e483` into `C:\Users\johnz\Projects\claude-firefox` (the folder already holds this plan, so `git init` and fetch rather than a plain clone), keep `LICENSE`, add upstream as a read-only remote, work on a `hardened` branch. (The copy I read is in a temp folder that can be wiped.)
+- `npm ci --ignore-scripts`, then `npm test` and `npm run lint`. Record results before changing anything.
+- Run the end-to-end tests against Nightly with `FIREFOX_BIN="C:\Program Files\Firefox Nightly\firefox.exe"`. Upstream only tests Developer Edition on Windows, so this may fail for reasons that aren't ours; find out now.
+- Check what other Windows accounts can do with the bridge's named pipe. I did not verify this.
+
+**Done when:** tests pass on the untouched code, or every failure is explained.
+
+### Result (done 2026-12-08)
+
+Environment: Windows 11, Node 24.19.0, npm 11.17.0, Firefox Nightly 164.0a1 (build `20261208215351`). Raw output is in `.baseline/` (kept out of git).
+
+- **Repo:** public fork created at `johnzfitch/claude-firefox`; local repo on branch `hardened` at `989e483`. `upstream` has pushing disabled. Upstream `main` was still at `989e483`.
+- **Dependencies:** all 444 lockfile entries come from `registry.npmjs.org` with integrity hashes; none has an install script. Installed with `npm ci --ignore-scripts`.
+- **Unit tests:** 291 tests, 282 pass, 0 fail, 9 skipped. All 9 skips are macOS/Linux-only tests (Unix sockets and file modes).
+- **Lint:** passes, with one warning that `data_collection_permissions` needs Firefox for Android 142. Irrelevant on desktop.
+- **End-to-end on Nightly:** 45 of 45 tests (8 suites) pass in about 20 s. The harness starts its own Nightly with a throwaway profile. Your daily Nightly happened to be closed during this run, so running the tests *alongside* an open Nightly is still unverified; check it in Phase 1.
+- **Named pipe permissions:** read from the access list of a live pipe created the way the bridge creates it (not tested by connecting from a second account). Full access for your account, SYSTEM and Administrators; **read-only** for Everyone and anonymous logons. Sending a command needs write access, so other non-admin accounts can't drive the bridge, and a read-only connection receives nothing because the bridge only replies to clients that sent a `hello`. Not verified: whether Node also rejects connections from other machines; those would be read-only anyway.
+- **`npm audit`:** 1 critical (`cross-spawn`) and 2 moderate (`hono`, `@hono/node-server`) in production dependencies, all pulled in by the MCP SDK, plus 1 low (`node-forge`, dev only). Tracing the bridge's imports shows it loads only the SDK, `ajv`, `ajv-formats`, `zod` and `zod-to-json-schema`, so the flagged packages are installed but never run. Update them anyway in Phase 1.
+- **Installer ignores the lockfile, confirmed:** the packed tarball contains no `package-lock.json`, and an install made 14 packages newer than the lock (for example `hono` 4.13.13 → 4.13.24, `express` 5.2.1 → 5.3.0).
+- **Cleanup:** the upstream bridge installed for the e2e run was uninstalled afterwards (registry key and `%LOCALAPPDATA%\claude-in-firefox` removed).
+
+## Phase 1: make it yours (medium)
+
+Rename every identity so an upstream install can never collide with or talk to the fork:
+
+- Add-on ID in `extension/manifest.json`
+- `HOST_NAME`, `EXTENSION_ID`, `PACKAGE_NAME`, `REGISTRY_KEY`, pipe-name prefix and app folder in `host/src/paths.js`
+- The hard-coded `@llyfn` check and the MCP server name `firefox` in `host/src/install.js`
+- The "install from addons.mozilla.org" hint in `host/src/cli.js`
+- The host name string in `extension/background/main.js`
+
+Change the install so nothing is downloaded at install time:
+
+- Replace the pack-and-`npm install` step with: point Firefox's native-messaging manifest and the Claude Code MCP entry at the clone itself, whose dependencies come from `npm ci --ignore-scripts` against the committed lockfile.
+- Remove `release.yml`, `amo-metadata.json` and the npm publish config. Keep CI and tests.
+- Update the lockfile to clear the `npm audit` findings from Phase 0, and read the lockfile diff before committing it.
+
+Make tests runnable while your daily browser is open:
+
+- Today the harness refuses to run if a Firefox with the add-on is already connected, which your daily Nightly will be.
+- Add a build step that produces a *test build* of the add-on and bridge with its own add-on ID, host name, registry entry, app folder and pipe name, and have the harness use it. Environment variables alone can't do this: the add-on hard-codes the host name and Windows finds the host through the registry. The shipped code keeps fixed names.
+
+**Done when:** Claude Code opens a tab in Nightly through the fork, with the add-on loaded temporarily in a dev profile, and `npm test` and e2e pass.
+
+## Phase 2: bridge fixes (medium)
+
+| Fix | Where | Test |
+|---|---|---|
+| Bind each session ID to the first connection that names it; refuse a second `hello` for a live ID and any `call` whose ID differs from its connection's | `host/src/native-host.js` | `native-host.test.js` |
+| Only `http:`, `https:` and `about:blank` may be opened, on both routes that hand an address to Firefox: `navigate`, and the new tab opened when Claude clicks a link (that address comes from the page) | `extension/background/tools/tabs.js`, `tools/computer.js` | `tabs.test.js`, `computer.test.js` |
+| `file_upload` only reads files under allowed folders, compared after resolving symlinks; default is one dedicated upload folder, plus folders you list in a config file (not the working folder, which would expose files like `.env`) | `host/src/mcp-server.js` | `mcp-server.test.js` |
+| Validate message shapes from the socket before forwarding to Firefox | `host/src/native-host.js` | `native-host.test.js` |
+
+**Done when:** each row has a failing test that the fix turns green.
+
+## Phase 3: controls only you can press (medium to large)
+
+All of these live in add-on pages or the toolbar. Upstream does not guarantee Claude's simulated input can't reach add-on pages: it injects its input scripts into any session tab that lacks them, and I believe Firefox allows that on the add-on's own pages. So this phase starts by closing that:
+
+- Refuse injection and every tab-scoped call when the tab is on the add-on's own origin. Verify on Nightly.
+- Every Allow, Deny and settings control ignores clicks that are not real (`isTrusted`), the same way the Stop button does.
+
+Then:
+
+- **Options page** (adds the `storage` permission): holds the settings for phases 3 and 4.
+- **Claude Code only** (decision 2): the MCP server refuses tool calls unless the client named itself Claude Code in the MCP handshake. Any program can send that name, so this only stops accidental use, such as another MCP client configured with this server.
+- **Session approval** (decision 2): a new session's window opens on an add-on page showing the session tag with Allow and Deny. The call that opens the window returns at once with "waiting for approval in Firefox", and every other call returns an error until you press Allow (calls time out at 30 s, so they can't wait). Approval is kept in memory only, because sessions are otherwise restored by ID after a restart. Depends on Phase 2's session-ID binding. Enforced in `extension/background/control.js` and `dispatch.js`.
+- **Toolbar button and keyboard shortcut** that stop every session. Today the Stop bar cannot appear on blank tabs, PDFs or restricted pages.
+- Closing the session window currently *clears* a Stop, because the stopped flag is stored on the window. Keep it in the add-on's own storage instead, so a stopped session stays stopped until you press Resume in the toolbar popup.
+
+**Done when:** an unapproved session gets an error on every call, and Stop works from a blank tab.
+
+## Phase 4: site policy and popups (medium)
+
+- **Blocklist** (decision 3), edited on the settings page: add and remove sites, starts empty. Optional allowlist-only mode. Enforced in two places:
+  - A blocking request filter (adds the `webRequestBlocking` permission) cancels page and frame loads to blocked sites in Claude's tabs *before the request is sent*, so your cookies never go out. This also covers blocked sites embedded as frames, which `read_page` and screenshots would otherwise include.
+  - A backstop in `extension/background/dispatch.js` checks the tab's *current* address on every tab-scoped call, because clicks and redirects never pass through `navigate`. Claude is told why the call was refused.
+- **Confirmation popups:** `confirm()` answers Cancel and reports it to Claude. A new optional argument on `computer` pre-approves OK for that one action. `alert()` and `prompt()` stay as they are. "Leave page?" suppression stays but is reported. Files: `extension/content/dialogs.js`, `host/src/tools.js`.
+
+**Done when:** Claude cannot read, screenshot or type into a blocked site by any route covered in tests (direct navigate, link click, redirect, popup, embedded frame).
+
+## Phase 5: smaller footprint on your normal browsing (large, uncertain)
+
+- **Easy part:** only record network requests and console output for tabs Claude owns (`extension/background/logs.js`). Today it records every tab.
+- **Hard part, spike first:** upstream injects its scripts into every page and frame so its console and popup hooks are in place before the page's own code runs. That is what lets any site detect the add-on. Firefox can only match these scripts by URL, not by tab, so limiting them to Claude's tabs is a redesign. Two candidates to measure against the existing `console.html` and `dialog.html` tests:
+  1. Inject when a session tab's navigation commits. Risk: the page's first scripts may run before the hooks exist.
+  2. Keep a minimal script everywhere that touches nothing in the page until the add-on confirms the tab is Claude's. Same risk, smaller change.
+- If neither is reliable, keep upstream's behaviour and accept that sites can detect the add-on. No other phase depends on this.
+
+**Done when:** a page in a normal tab shows no trace of the add-on, or the spike result is written down with the reason it was dropped.
+
+## Phase 6: daily use and upkeep (small)
+
+- Install in your daily Nightly by the route chosen in decision 1. Register the MCP server with Claude Code at user scope.
+- Remove any upstream add-on or bridge if you ever installed one.
+- **Taking upstream changes:** fetch, read the diff between the pinned commit and the new one in full, merge, rerun all tests, rebuild. Never `npx …@latest`. Same for dependency bumps: read the lockfile diff, `npm ci --ignore-scripts`.
+- Write a short `SECURITY-NOTES.md` listing what the fork does and does not protect against.
+
+## What this will not fix
+
+- **Prompt injection.** A page can still contain text written to steer Claude. The blocklist and session approval limit the damage; they don't remove the risk. Claude Code's own permission prompts remain the main gate.
+- **Simulated input.** No hover styles, no native dropdowns or file pickers, and some sites ignore the events. Any add-on-based tool has this limit.
+- **Malware already running as you.** It can read your Firefox profile directly.
+- **Screenshots and page text are not redacted.** Only password, one-time-code and card fields are hidden, and only in `read_page` and `form_input`.
+
+## Possible later work
+
+- Ask-per-site approval on first visit, like Anthropic's Chrome extension, instead of a fixed list.
+- A "Claude container" mode where Claude's tabs use a separate cookie jar, so it is only logged in where you sign it in. I have not checked that Firefox supports everything this needs.
+
+## Order and size
+
+Phases 0 → 1 → 2 are the minimum for safe daily use and are mostly small, well-tested changes. Phases 3 and 4 add the user-facing controls and are the bulk of the new code. Phase 5's hard part is optional. Each phase ends with the full unit and e2e suite passing.
