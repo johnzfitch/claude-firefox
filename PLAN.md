@@ -217,6 +217,45 @@ Departures from the plan:
 
 **Done when:** a page in a normal tab shows no trace of the add-on, or the spike result is written down with the reason it was dropped.
 
+### Result (done 2026-12-09)
+
+Easy part done. The spike found both candidates unreliable, so the scripts still run in every page. With your go-ahead, the marks they left that a page can easily find are gone.
+
+- **Logs only for Claude's tabs** (commit `55687d9`).
+  - The background keeps console output and requests only for tabs a session owns. Ownership is looked up once per tab and cached in `owners.js`, which the site filter now shares.
+  - The cache is cleared when a tab moves, changes group or closes, and when a session gains or loses a window. Each tab's events are applied in order.
+  - A tab moved into the session brings nothing from before, and a tab moved out loses its logs. Before the fix, an end-to-end test that moves a tab into the session window failed, finding five console messages from before the move; after it, the test passes. The log tools' descriptions say so.
+- **The spike** (raw results in `.baseline/probe-phase5-*.txt`; the code is in `.baseline/spike-phase5-dormant.diff`).
+  - A fixture's first script logs, keeps its own references to `console.log` and `confirm`, and registers a `beforeunload` handler; a later click calls the kept references.
+  - It was loaded 20 times in each of three ways: from a same-origin page, from a cross-origin page, and in a new tab.
+
+  | | Before Phase 5 | Candidate 2: hooks wait for the background's answer | Candidate 1: hooks pushed at commit | Shipped |
+  |---|---|---|---|---|
+  | First script's console output kept | 60/60 | 0/60 | 21/60 (20/20 new tabs, 1/40 otherwise) | 60/60, and 5/5 in popups |
+  | Kept `console.log` reaches the add-on | 60/60 | 0/60 | 21/60 | 60/60 |
+  | Kept `confirm` answered by the add-on | 60/60 | 0/60: all 60 opened the real dialog, which stalls Claude's call | 21/60 | 60/60 |
+  | "Leave page?" report for a check added with `addEventListener` | 20/20 | 0/20 | 0/20 | 0/20, by design (below) |
+  | Marks a page in a normal tab can find | marker properties, own `window.addEventListener` | none | none | none |
+
+  Neither candidate is reliable, so neither shipped.
+- **What a page in a normal tab can still find.** The scripts still replace `console.*`, `alert`, `confirm` and `prompt` in every page, and those functions still pass straight through to the browser's own outside Claude's tabs. Changes:
+  - The two marker properties are gone. The scripts take the browser's functions from Firefox's own view of the page, which a page can't change, instead of keeping copies on the page for a later injection to find.
+  - `window.addEventListener` is no longer replaced. Because of that, the Phase 4 "Leave page?" report now covers only checks set through `onbeforeunload`.
+  - Outside a session the console hook formats and sends nothing. Each page still asks the background once whether its tab is Claude's, as before. What it catches before the background has answered waits in the page, at most 200 entries, and is sent only if the tab turns out to be Claude's.
+  - An end-to-end test checks, in a normal tab and a session tab, that there are no markers and no own `addEventListener`, and that the four functions report native names and `[native code]` source. It fails against the earlier code. Another test pins what the candidates lost: the fixture's first-script log, its kept `console.log`, and its kept `confirm` answered by the add-on.
+  - A page that probes harder can still tell the functions were replaced. `SECURITY.md` says so.
+  - **Tabs left open across the update.** A probe that swaps the old build for the new one under an open tab found that the old build's `window.addEventListener` replacement then throws "can't access dead object", which would break those pages. The new scripts now remove it and both markers when they find them; the same probe then finds no marks and a working `addEventListener`.
+  - Page console output still reaches Firefox's own console, in normal and session tabs. An end-to-end test checks this through WebDriver BiDi and fails when the scripts lose the browser's `console` functions.
+  - The moved-tab test now also checks that a tab moved into the session has its later console output and requests kept.
+- **Tests.**
+  - Unit: 375 tests, 364 pass, 11 skipped on Windows.
+  - End-to-end in Nightly 164.0a1: 64 of 64.
+
+Departures from the plan:
+
+- **A third outcome.** The plan offered "no trace" or "keep upstream's behaviour". The spike result was your call, and you chose to keep the reliable design and remove its easy-to-find marks.
+- **The "Leave page?" report shrank** to `onbeforeunload` checks, since spotting `addEventListener` ones needed the replacement that pages could see.
+
 ## Phase 6: daily use and upkeep (small)
 
 - Install in your daily Nightly by the route chosen in decision 1. Register the MCP server with Claude Code at user scope, and check Claude Code passes the trailing `--identity=release` argument through (untested so far).

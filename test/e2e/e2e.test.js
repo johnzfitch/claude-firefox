@@ -377,6 +377,11 @@ describe("console and network", () => {
       // A "Tabs changed" note follows on its own line.
       assert.match(textOf(await h.call("read_console_messages", { tabId })), /^No console messages found\.$/m);
       assert.match(textOf(await h.call("read_network_requests", { tabId })), /^No network requests found\.$/m);
+      // From now on the tab is Claude's, and what it does is kept.
+      const ref = /- (ref_\d+):/.exec(textOf(await h.call("find", { tabId, query: "Log and fetch button" })))[1];
+      await h.call("computer", { tabId, action: "left_click", ref });
+      await eventually(async () => assert.match(textOf(await h.call("read_console_messages", { tabId })), /button warn/));
+      await eventually(async () => assert.match(textOf(await h.call("read_network_requests", { tabId })), /\/api\/ping/));
       await h.call("tabs_close", { tabId });
     } finally {
       for (const context of [outside, addon]) await h.bidi.send("browsingContext.close", { context }).catch(() => {});
@@ -483,13 +488,25 @@ describe("session window", () => {
   });
 
   test("leaving a page that has a Leave page? check says it was skipped", async () => {
-    const page = await openTab("/session.html?leave");
+    const page = await openTab("/leave.html");
     try {
       // The page needs the user's interaction before Firefox would ask, so this shows only the report.
       const r = textOf(await h.call("navigate", { tabId: page, url: `${h.fixtures.a}/basic.html?left` }));
       assert.match(r, /Dialog: the page had a "Leave page\?" check, which was skipped/);
       const plain = textOf(await h.call("navigate", { tabId: page, url: `${h.fixtures.a}/basic.html?again` }));
       assert.doesNotMatch(plain, /Leave page/);
+    } finally {
+      await h.call("tabs_close", { tabId: page });
+    }
+  });
+
+  test("a page's first script is logged, and console.log and confirm it kept early still reach the add-on", async () => {
+    const page = await openTab("/early.html?kept");
+    try {
+      await eventually(async () => assert.match(textOf(await h.call("read_console_messages", { tabId: page })), /first script ran/));
+      const ref = /- (ref_\d+):/.exec(textOf(await h.call("find", { tabId: page, query: "Saved button" })))[1];
+      assert.match(textOf(await h.call("computer", { tabId: page, action: "left_click", ref })), /Dialog: confirm\("Saved\?"\) → Cancel/);
+      await eventually(async () => assert.match(textOf(await h.call("read_console_messages", { tabId: page })), /saved log called/));
     } finally {
       await h.call("tabs_close", { tabId: page });
     }
@@ -582,6 +599,43 @@ describe("trusted input through WebDriver BiDi", () => {
       assert.equal(await h.bidi.evaluate(context, check), 11);
     } finally {
       await h.bidi.send("browsingContext.close", { context }).catch(() => {});
+    }
+  });
+
+  test("pages find none of the add-on's marks, in a normal tab or a session tab", async () => {
+    const probe = `JSON.stringify({
+      markers: ["__claudeFirefoxDialogOriginals" in window, "__claudeFirefoxConsoleOriginals" in console],
+      ownAddEventListener: Object.prototype.hasOwnProperty.call(window, "addEventListener"),
+      names: [console.log.name, console.error.name, alert.name, confirm.name, prompt.name],
+      source: [console.log, alert, confirm, prompt].map((f) => Function.prototype.toString.call(f).replace(/\\s+/g, " ")),
+    })`;
+    const expected = { markers: [false, false], ownAddEventListener: false, names: ["log", "error", "alert", "confirm", "prompt"], source: ["log", "alert", "confirm", "prompt"].map((n) => `function ${n}() { [native code] }`) };
+    const tabId = await openTab("/basic.html?marks-in");
+    const { context } = await h.bidi.send("browsingContext.create", { type: "window" });
+    try {
+      await h.bidi.send("browsingContext.navigate", { context, url: `${h.fixtures.a}/basic.html?marks-outside`, wait: "complete" });
+      assert.deepEqual(JSON.parse(await h.bidi.evaluate(context, probe)), expected);
+      assert.deepEqual(JSON.parse(await h.bidi.evaluate(await h.bidi.contextOf("basic.html?marks-in"), probe)), expected);
+    } finally {
+      await h.bidi.send("browsingContext.close", { context }).catch(() => {});
+      await h.call("tabs_close", { tabId });
+    }
+  });
+
+  test("a page's console output still reaches Firefox's own console, in a normal tab and a session tab", async () => {
+    await h.bidi.send("session.subscribe", { events: ["log.entryAdded"] });
+    const tabId = await openTab("/basic.html?devtools-in");
+    const { context } = await h.bidi.send("browsingContext.create", { type: "window" });
+    try {
+      await h.bidi.send("browsingContext.navigate", { context, url: `${h.fixtures.a}/basic.html?devtools-out`, wait: "complete" });
+      for (const [where, ctx] of [["outside", context], ["inside", await h.bidi.contextOf("basic.html?devtools-in")]]) {
+        const seen = h.bidi.nextEvent("log.entryAdded", (entry) => entry.text?.includes(`to devtools ${where}`), 5000);
+        await h.bidi.evaluate(ctx, `console.log("to devtools ${where}"), 1`);
+        await seen;
+      }
+    } finally {
+      await h.bidi.send("browsingContext.close", { context }).catch(() => {});
+      await h.call("tabs_close", { tabId });
     }
   });
 

@@ -30,7 +30,7 @@ export const TOOLS = [
       "* Prefer ref targets from read_page or find over coordinates when you have them.",
       "* Click the center of elements.",
       "* Clicks, type and key wait up to 0.5 s for a navigation to start and then up to 10 s for it to finish, and report where the page went.",
-      "* In this session's tabs, alert() is dismissed, confirm() answers Cancel and prompt() returns its default text; the result shows each dialog and the answer given. To answer OK to a confirm(), such as \"Delete this item?\", repeat the click, type or key with accept_confirm: true. \"Leave page?\" checks are skipped, and the result says when a page had one.",
+      "* In this session's tabs, alert() is dismissed, confirm() answers Cancel and prompt() returns its default text; the result shows each dialog and the answer given. To answer OK to a confirm(), such as \"Delete this item?\", repeat the click, type or key with accept_confirm: true. \"Leave page?\" checks are skipped, and the result says when a page had one set through onbeforeunload.",
       '* key takes space-separated keys or chords, e.g. "Enter", "Tab", "shift+Tab", "cmd+a", "Page_Down". Use "cmd" on macOS.',
     ].join("\n"),
     inputSchema: {

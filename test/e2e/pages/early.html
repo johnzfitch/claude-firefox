@@ -1,0 +1,9 @@
+<!doctype html><title>Early</title>
+<script>
+  // Kept before anything else runs, as some sites keep console.log and confirm.
+  const savedLog = console.log;
+  const savedConfirm = window.confirm;
+  console.log("first script ran");
+  window.addEventListener("beforeunload", () => {});
+</script>
+<p><button id="saved" onclick="savedLog('saved log called'); document.title = 'saved confirm ' + savedConfirm('Saved?')">Saved</button></p>

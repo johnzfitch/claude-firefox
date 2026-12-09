@@ -40,6 +40,7 @@ test("console queue keeps 1000 entries per flush and reports how many were dropp
   const w = loadContent("", ["console-hook.js"]);
   const sent = [];
   w.browser = { runtime: { sendMessage: (message) => { sent.push(message); return Promise.resolve(); } } };
+  w.__cf.consoleHook.session(true);
   for (let i = 0; i < 1005; i++) w.__cf.consoleHook.record("log", `m${i}`);
   await new Promise((resolve) => setTimeout(resolve, 400));
   assert.equal(sent.length, 1);
@@ -53,6 +54,7 @@ test("a huge message and a huge page URL are sent truncated with a marker", asyn
   const w = loadContent("", ["console-hook.js"], { url: `https://shop.test/?${"y".repeat(100_000)}` });
   const sent = [];
   w.browser = { runtime: { sendMessage: (message) => { sent.push(message); return Promise.resolve(); } } };
+  w.__cf.consoleHook.session(true);
   w.__cf.consoleHook.record("log", "x".repeat(100_000));
   await new Promise((resolve) => setTimeout(resolve, 300));
   const [entry] = sent[0].entries;
@@ -81,6 +83,7 @@ test("uncaught errors include the stack of an Error and no stack from other valu
   w.eval(readFileSync(new URL("../../extension/content/console-hook.js", import.meta.url), "utf8"));
   const sent = [];
   w.browser = { runtime: { sendMessage: (message) => { sent.push(message); return Promise.resolve(); } } };
+  w.__cf.consoleHook.session(true);
   const error = new w.Error("boom");
   error.stack = "f@https://a.test/app.js:3:7";
   w.dispatchEvent(new w.ErrorEvent("error", { message: "boom", filename: "https://a.test/app.js", lineno: 3, colno: 7, error }));
@@ -91,4 +94,38 @@ test("uncaught errors include the stack of an Error and no stack from other valu
   assert.equal(withStack.level, "exception");
   assert.equal(withStack.text, "boom (https://a.test/app.js:3:7)\n    f@https://a.test/app.js:3:7");
   assert.equal(withoutStack.text, "plain (https://a.test/app.js:3:7)");
+});
+
+test("what is caught before the background answers is held, then sent in a session's tab and dropped elsewhere", async () => {
+  for (const session of [true, false]) {
+    const w = loadContent("", ["console-hook.js"]);
+    const sent = [];
+    w.browser = { runtime: { sendMessage: (message) => { sent.push(message); return Promise.resolve(); } } };
+    w.__cf.consoleHook.record("log", "first script");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(sent.length, 0);
+    w.__cf.consoleHook.session(session);
+    w.__cf.consoleHook.record("log", "later");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.deepEqual(sent.flatMap((m) => m.entries.map((e) => e.text)), session ? ["first script", "later"] : []);
+  }
+});
+
+test("outside a session the page's console calls aren't formatted or sent, and still reach the browser's console", async () => {
+  const w = loadContent("", []);
+  const shown = [];
+  w.console.log = (...args) => { shown.push(args); };
+  w.wrappedJSObject = w;
+  w.exportFunction = (fn, target, { defineAs }) => { target[defineAs] = fn; };
+  w.eval(readFileSync(new URL("../../extension/content/console-hook.js", import.meta.url), "utf8"));
+  const sent = [];
+  w.browser = { runtime: { sendMessage: (message) => { sent.push(message); return Promise.resolve(); } } };
+  w.__cf.consoleHook.session(false);
+  let read = false;
+  w.console.log("hello", { get secret() { read = true; return 1; } });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0][0], "hello");
+  assert.deepEqual(sent, []);
+  assert.equal(read, false);
 });

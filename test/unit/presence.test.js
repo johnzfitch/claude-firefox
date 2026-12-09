@@ -52,15 +52,16 @@ test("refreshTabs continues past a tab that fails", async () => {
 
 test("dialog auto-answering is on only for tabs of a running session", async () => {
   const { presence, stopped } = setup();
-  assert.deepEqual(await presence.dialogsEnabled({ id: 1 }), { on: true, confirm: false });
-  assert.deepEqual(await presence.dialogsEnabled({ id: 9 }), { on: false, confirm: false });
+  assert.deepEqual(await presence.dialogsEnabled({ id: 1 }), { on: true, confirm: false, session: true });
+  assert.deepEqual(await presence.dialogsEnabled({ id: 9 }), { on: false, confirm: false, session: false });
   stopped.add("s");
-  assert.deepEqual(await presence.dialogsEnabled({ id: 1 }), { on: false, confirm: false });
+  // A stopped session's tab shows dialogs again but is still the session's, so its console output is still kept.
+  assert.deepEqual(await presence.dialogsEnabled({ id: 1 }), { on: false, confirm: false, session: true });
 });
 
 test("a tab that answered dialogsEnabled is switched off when it leaves the session", async () => {
   const { presence, calls, membership } = setup();
-  assert.deepEqual(await presence.dialogsEnabled({ id: 1 }), { on: true, confirm: false });
+  assert.deepEqual(await presence.dialogsEnabled({ id: 1 }), { on: true, confirm: false, session: true });
   membership.delete(1);
   await presence.refreshTab({ id: 1 });
   assert.deepEqual(calls, [[1, "indicator.session", null], [1, "dialogs.enable", false]]);
@@ -89,10 +90,10 @@ test("confirmingDuring tells every frame of the tab before the action and again 
   };
   const presence = createPresence({ api, content: { call: async () => {} }, sessions, stops: { ready: Promise.resolve(), has: () => false } });
   const during = await presence.confirmingDuring({ id: 1 }, async () => presence.dialogsEnabled({ id: 1 }));
-  assert.deepEqual(during, { on: true, confirm: true });
-  assert.deepEqual(await presence.dialogsEnabled({ id: 1 }), { on: true, confirm: false });
+  assert.deepEqual(during, { on: true, confirm: true, session: true });
+  assert.deepEqual(await presence.dialogsEnabled({ id: 1 }), { on: true, confirm: false, session: true });
   await assert.rejects(presence.confirmingDuring({ id: 1 }, async () => { throw new Error("stopped"); }), /stopped/);
   assert.deepEqual(scripts.map(([tabId, code, all]) => [tabId, /"confirm":true/.test(code), all]), [[1, true, true], [1, false, true], [1, true, true], [1, false, true]]);
   // A tab outside every session never answers OK.
-  assert.deepEqual(await presence.confirmingDuring({ id: 9 }, async () => presence.dialogsEnabled({ id: 9 })), { on: false, confirm: false });
+  assert.deepEqual(await presence.confirmingDuring({ id: 9 }, async () => presence.dialogsEnabled({ id: 9 })), { on: false, confirm: false, session: false });
 });

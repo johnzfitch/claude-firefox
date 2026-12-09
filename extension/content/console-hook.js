@@ -10,6 +10,11 @@
   const queue = [];
   let dropped = 0;
   let timer = null;
+  // Whether this tab belongs to a Claude session: null until the background answers, and what is caught until then waits
+  // here. Outside a session nothing is formatted or sent.
+  let inSession = null;
+  const waiting = [];
+  const MAX_WAITING = 200;
 
   const clip = (text) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…[truncated]` : text);
 
@@ -24,6 +29,11 @@
   };
 
   const record = (level, text) => {
+    if (inSession === false) return;
+    if (inSession === null) {
+      if (waiting.length < MAX_WAITING) waiting.push({ level, text: clip(text), url: clip(location.href), time: Date.now() });
+      return;
+    }
     if (queue.length >= MAX_QUEUE) {
       dropped++;
       return;
@@ -120,27 +130,43 @@
     }
   };
 
-  cf.consoleHook = { format, record };
+  cf.consoleHook = {
+    format,
+    record,
+    // From dialogs.js, when the background says whether this tab belongs to a session, and again when that changes.
+    session(on) {
+      inSession = on === true;
+      const held = waiting.splice(0);
+      if (!inSession) return;
+      for (const entry of held) if (queue.length < MAX_QUEUE) queue.push(entry);
+      if (queue.length) timer ??= setTimeout(flush, 0);
+    },
+  };
   const page = window.wrappedJSObject;
   if (!page) return;
 
   const levels = ["log", "info", "warn", "error", "debug"];
-  // A forwarder installed by an earlier injection dies with its sandbox, so the page's own functions are kept on the console itself for later injections to find.
-  if (!page.console.__claudeFirefoxConsoleOriginals) {
-    const kept = new page.Object();
-    for (const level of levels) kept[level] = page.console[level];
-    const descriptor = new page.Object();
-    descriptor.value = kept;
-    descriptor.configurable = true;
-    page.Object.defineProperty(page.console, "__claudeFirefoxConsoleOriginals", descriptor);
+  // An earlier build kept the console's functions on the console itself; a tab left open across an update loses them.
+  try {
+    if (page.console.__claudeFirefoxConsoleOriginals) delete page.console.__claudeFirefoxConsoleOriginals;
+  } catch {
+    // A page can lock its console down.
   }
-  const originals = page.console.__claudeFirefoxConsoleOriginals;
+  // Seen through Firefox's view of the page (window here), the console's functions are always the browser's own, whatever
+  // the page or an earlier injection of this script put there, so nothing has to be kept on the page to find them again.
+  const originals = {};
+  for (const level of levels) {
+    const native = window.console[level];
+    originals[level] = native?.wrappedJSObject ?? native;
+  }
   for (const level of levels) {
     const original = originals[level];
     exportFunction(function consoleProxy(...args) {
-      try {
-        record(level, args.map(format).join(" "));
-      } catch {}
+      if (inSession !== false) {
+        try {
+          record(level, args.map(format).join(" "));
+        } catch {}
+      }
       try {
         return original.call(this, ...args);
       } catch {
