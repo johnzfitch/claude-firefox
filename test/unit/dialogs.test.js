@@ -27,3 +27,12 @@ test("reports are only returned to the session that was in the tab when they wer
   assert.deepEqual(log.take(1, "b"), []);
   assert.deepEqual(log.take(1, "a"), []);
 });
+
+test("a confirm answered Cancel says how to answer OK, and a skipped Leave page check is reported", () => {
+  assert.equal(formatDialog({ kind: "confirm", message: "Delete?", answer: false }), 'Dialog: confirm("Delete?") → Cancel. To answer OK, repeat the action with accept_confirm: true.');
+  assert.equal(formatDialog({ kind: "leave", message: "", answer: null }), 'Dialog: the page had a "Leave page?" check, which was skipped; anything unsaved on it may be lost.');
+  const log = createDialogLog();
+  log.add(1, "s", { kind: "leave", message: "", answer: null });
+  log.add(1, "s", { kind: "other", message: "", answer: null });
+  assert.equal(log.take(1, "s").length, 1);
+});

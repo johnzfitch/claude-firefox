@@ -383,10 +383,10 @@ test("a restored window of a session no call has touched shows no pill and leave
   const presence = createPresence({ api, content: { call: async () => {} }, sessions: restarted, stops: NO_STOPS });
   const userTab = addTab({ windowId: ctx.windowId, url: "https://bank.test/" });
   assert.equal(await presence.stateFor(userTab), null);
-  assert.equal(await presence.dialogsEnabled(userTab), false);
+  assert.deepEqual(await presence.dialogsEnabled(userTab), { on: false, confirm: false });
   await restarted.context(ID);
   assert.equal(await presence.stateFor(userTab), "active");
-  assert.equal(await presence.dialogsEnabled(userTab), true);
+  assert.deepEqual(await presence.dialogsEnabled(userTab), { on: true, confirm: false });
 });
 
 test("a window carrying a session's value but not in its record belongs to no session", async () => {

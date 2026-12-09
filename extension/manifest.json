@@ -12,9 +12,10 @@
       "data_collection_permissions": { "required": ["websiteContent", "browsingActivity"] }
     }
   },
-  "permissions": ["nativeMessaging", "tabs", "tabGroups", "sessions", "<all_urls>", "webRequest", "webNavigation", "clipboardWrite", "storage"],
+  "permissions": ["nativeMessaging", "tabs", "tabGroups", "sessions", "<all_urls>", "webRequest", "webRequestBlocking", "webNavigation", "clipboardWrite", "storage"],
   "background": { "page": "background/background.html", "persistent": true },
   "browser_action": { "default_title": "Claude sessions", "default_icon": { "48": "icons/icon.svg", "96": "icons/icon.svg" }, "default_popup": "panel/panel.html", "default_area": "navbar" },
+  "options_ui": { "page": "options/options.html", "open_in_tab": true },
   "commands": { "stop-all": { "suggested_key": { "default": "Alt+Shift+Period" }, "description": "Stop every Claude session" } },
   "content_scripts": [
     {

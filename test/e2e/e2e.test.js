@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { APPROVAL_PAGE, DENIED_MESSAGE, WAITING_MESSAGE } from "../../extension/background/approval.js";
 import { STOPPED_MESSAGE } from "../../extension/background/control.js";
 import { PANEL_PAGE } from "../../extension/background/panel.js";
+import { REFUSED_TITLE, SITES_PAGE } from "../../extension/background/sites.js";
 import { TOOLS } from "../../host/src/tools.js";
 import { imagesOf, startHarness, textOf } from "./harness.js";
 
@@ -232,7 +233,11 @@ describe("computer", () => {
   const log = async () => textOf(await h.call("get_page_text", { tabId }));
   async function frameMapper(id) {
     const [, w, hgt] = /Screenshot (\d+)x(\d+)/.exec(textOf(await h.call("computer", { tabId: id, action: "screenshot" }))).map(Number);
-    const [, vw, vh] = /Viewport: (\d+)x(\d+)$/.exec(textOf(await h.call("read_page", { tabId: id, filter: "interactive" }))).map(Number);
+    const tree = textOf(await h.call("read_page", { tabId: id, filter: "interactive" }));
+    // Notes such as "Tabs changed" can follow the viewport line.
+    const viewport = /^Viewport: (\d+)x(\d+)$/m.exec(tree);
+    assert.ok(viewport, tree);
+    const [, vw, vh] = viewport.map(Number);
     return (x, y) => [Math.round((x * w) / vw), Math.round((y * hgt) / vh)];
   }
 
@@ -411,12 +416,17 @@ describe("session window", () => {
     assert.doesNotMatch(await log(), /visibility hidden/);
   });
 
-  test("confirm and prompt are answered automatically and reported", async () => {
+  test("confirm answers Cancel unless the action says OK, prompt is answered, and both are reported", async () => {
     const confirmed = textOf(await h.call("find", { tabId, query: "Confirm button" }));
     const ref = /- (ref_\d+):/.exec(confirmed)[1];
     const r = textOf(await h.call("computer", { tabId, action: "left_click", ref }));
-    assert.match(r, /Dialog: confirm\("Delete this item\?"\) → OK/);
+    assert.match(r, /Dialog: confirm\("Delete this item\?"\) → Cancel\. To answer OK, repeat the action with accept_confirm: true\./);
+    await eventually(async () => assert.match(await log(), /confirm returned false/));
+    const ok = textOf(await h.call("computer", { tabId, action: "left_click", ref, accept_confirm: true }));
+    assert.match(ok, /Dialog: confirm\("Delete this item\?"\) → OK/);
     await eventually(async () => assert.match(await log(), /confirm returned true/));
+    // OK was for that one action.
+    assert.match(textOf(await h.call("computer", { tabId, action: "left_click", ref })), /→ Cancel/);
     const promptRef = /- (ref_\d+):/.exec(textOf(await h.call("find", { tabId, query: "Prompt button" })))[1];
     assert.match(textOf(await h.call("computer", { tabId, action: "left_click", ref: promptRef })), /Dialog: prompt\("Name\?"\) → "Ada"/);
   });
@@ -430,6 +440,33 @@ describe("session window", () => {
       return current;
     });
     assert.doesNotMatch(text, /page beforeunload ran/);
+  });
+
+  test("a confirm in a frame is answered OK when the action says so", async () => {
+    const framed = await openTab(`/frames.html?b=${encodeURIComponent(h.fixtures.b)}&confirm`);
+    try {
+      const tree = textOf(await h.call("read_page", { tabId: framed }));
+      const ref = /button "Frame button" \[(f\d+_ref_\d+)\]/.exec(tree)?.[1];
+      assert.ok(ref, tree);
+      // With "confirm" in its address, the cross-origin frame's button asks confirm().
+      const r = textOf(await h.call("computer", { tabId: framed, action: "left_click", ref, accept_confirm: true }));
+      assert.match(r, /Dialog: confirm\("Frame confirm\?"\) → OK/);
+    } finally {
+      await h.call("tabs_close", { tabId: framed });
+    }
+  });
+
+  test("leaving a page that has a Leave page? check says it was skipped", async () => {
+    const page = await openTab("/session.html?leave");
+    try {
+      // The page needs the user's interaction before Firefox would ask, so this shows only the report.
+      const r = textOf(await h.call("navigate", { tabId: page, url: `${h.fixtures.a}/basic.html?left` }));
+      assert.match(r, /Dialog: the page had a "Leave page\?" check, which was skipped/);
+      const plain = textOf(await h.call("navigate", { tabId: page, url: `${h.fixtures.a}/basic.html?again` }));
+      assert.doesNotMatch(plain, /Leave page/);
+    } finally {
+      await h.call("tabs_close", { tabId: page });
+    }
   });
 
   test("Claude's click at the Stop pill's position reaches the page beneath", async () => {
@@ -504,6 +541,22 @@ describe("trusted input through WebDriver BiDi", () => {
       assert.equal(resumed.isError, false, textOf(resumed));
     });
     await pillButton("Stop");
+  });
+
+  test("pages' own event listeners still work, in a session tab and outside every session", async () => {
+    const check = `(() => { let n = 0; window.addEventListener("x", () => { n += 1; }); addEventListener("y", () => { n += 10; }, { once: true });
+      const f = () => { n += 100; }; window.addEventListener("z", f); window.removeEventListener("z", f);
+      for (const type of ["x", "y", "y", "z"]) dispatchEvent(new Event(type)); return n; })()`;
+    const tabId = await openTab("/basic.html?listeners");
+    assert.equal(await h.bidi.evaluate(await h.bidi.contextOf("basic.html?listeners"), check), 11);
+    await h.call("tabs_close", { tabId });
+    const { context } = await h.bidi.send("browsingContext.create", { type: "window" });
+    try {
+      await h.bidi.send("browsingContext.navigate", { context, url: `${h.fixtures.a}/basic.html?outside`, wait: "complete" });
+      assert.equal(await h.bidi.evaluate(context, check), 11);
+    } finally {
+      await h.bidi.send("browsingContext.close", { context }).catch(() => {});
+    }
   });
 
   test("dialogs in a window outside the session stay native", async () => {
@@ -679,3 +732,160 @@ describe("toolbar panel", () => {
   });
 });
 
+
+describe("site list", () => {
+  let settings;
+  // The fixture server b answers as localhost, and a as 127.0.0.1.
+  const blocked = () => h.fixtures.b;
+  const sentToB = () => h.fixtures.received().filter((r) => r.startsWith("localhost:"));
+  // The settings page's own message, sent with the page's privileges as setup. The test below presses its controls instead.
+  const change = async (msg) => {
+    const reply = await h.bidi.send("script.evaluate", { expression: `browser.runtime.sendMessage(${JSON.stringify(msg)}).then(JSON.stringify)`, target: { context: settings }, awaitPromise: true });
+    return JSON.parse(reply.result.value);
+  };
+  const setList = async (mode, sites) => {
+    const { policy } = await change({ type: "sites.get" });
+    for (const site of policy.sites) await change({ type: "sites.remove", site });
+    for (const site of sites) await change({ type: "sites.add", site });
+    return change({ type: "sites.mode", mode });
+  };
+  const refOf = async (tabId, query) => /- ((?:f\d+_)?ref_\d+):/.exec(textOf(await h.call("find", { tabId, query })))[1];
+
+  before(async () => {
+    // Its own window, outside every session.
+    ({ context: settings } = await h.bidi.send("browsingContext.create", { type: "window" }));
+    await h.bidi.send("browsingContext.navigate", { context: settings, url: h.bidi.addonPage(SITES_PAGE), wait: "complete" });
+  });
+  after(async () => {
+    await setList("block", []).catch(() => {});
+    await h.bidi.send("browsingContext.close", { context: settings }).catch(() => {});
+  });
+
+  test("the settings page changes the list only on the user's own clicks and key presses", async () => {
+    await setList("block", []);
+    const listed = () => h.bidi.evaluate(settings, `[...document.querySelectorAll("#sites li span")].map((el) => el.textContent).join(",")`);
+    const stored = async () => (await change({ type: "sites.get" })).policy;
+    // Scripted clicks and key presses change nothing.
+    await h.bidi.evaluate(settings, `(() => {
+      const input = document.getElementById("site");
+      input.value = "scripted.test";
+      document.getElementById("add-button").click();
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      document.getElementById("add").requestSubmit();
+      document.querySelector('input[value="allow"]').click();
+      return true;
+    })()`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.deepEqual(await stored(), { mode: "block", sites: [] });
+    assert.equal(await h.bidi.evaluate(settings, `document.querySelector('input[value="block"]').checked`), true);
+    // The user's own typing and Enter add a site.
+    await h.bidi.evaluate(settings, `(() => { document.getElementById("site").value = ""; return true; })()`);
+    const [ix, iy] = await h.bidi.centerOf(settings, await h.bidi.locate(settings, "#site"));
+    await h.bidi.click(settings, ix, iy);
+    const keys = [..."https://Mail.Example.test/inbox"].flatMap((value) => [{ type: "keyDown", value }, { type: "keyUp", value }]);
+    await h.bidi.send("input.performActions", { context: settings, actions: [{ type: "key", id: "keyboard", actions: [...keys, { type: "keyDown", value: "\uE007" }, { type: "keyUp", value: "\uE007" }] }] });
+    await eventually(async () => assert.equal(await listed(), "mail.example.test"));
+    assert.equal(await h.bidi.evaluate(settings, `document.getElementById("site").value`), "");
+    // A click on Allow only, then on Remove, with an empty list warned about.
+    const [ax, ay] = await h.bidi.centerOf(settings, await h.bidi.locate(settings, 'input[value="allow"]'));
+    await h.bidi.click(settings, ax, ay);
+    await eventually(async () => assert.equal((await stored()).mode, "allow"));
+    const [rx, ry] = await h.bidi.centerOf(settings, await h.bidi.locate(settings, "#sites button"));
+    await h.bidi.click(settings, rx, ry);
+    await eventually(async () => assert.deepEqual(await stored(), { mode: "allow", sites: [] }));
+    assert.equal(await h.bidi.evaluate(settings, `!document.getElementById("warning").hidden`), true);
+    await setList("block", []);
+  });
+
+  test("Claude can't load a listed site by navigate, link, redirect, new tab, popup or frame, and no request reaches it", async () => {
+    await setList("block", ["localhost"]);
+    const before = sentToB().length;
+    const routes = `/routes.html?to=${encodeURIComponent(`${blocked()}/basic.html?route`)}`;
+    const tabId = await openTab(routes);
+    try {
+      const direct = await h.call("navigate", { tabId, url: `${blocked()}/basic.html?direct` });
+      assert.equal(direct.isError, true);
+      assert.equal(textOf(direct), "navigate: localhost is on your list of sites Claude may not use, so Firefox did not open it.");
+      for (const link of ["Same tab link", "Redirect link"]) {
+        const r = textOf(await h.call("computer", { tabId, action: "left_click", ref: await refOf(tabId, link) }));
+        assert.match(r, new RegExp(`Tab ${tabId}: a page load was blocked before it was sent: localhost is on your list of sites Claude may not use\\.`), `${link}: ${r}`);
+        const ctx = JSON.parse(textOf(await h.call("tabs_context", {})));
+        assert.match(ctx.availableTabs.find((t) => t.tabId === tabId).url, /routes\.html/);
+      }
+      const newTab = textOf(await h.call("computer", { tabId, action: "left_click", ref: await refOf(tabId, "New tab link") }));
+      assert.match(newTab, /new-tab link not opened: localhost is on your list of sites Claude may not use/);
+      // A popup the page opens on the user's real click joins the session and is filtered like its other tabs.
+      const page = await h.bidi.contextOf("routes.html?to=");
+      const [px, py] = await h.bidi.centerOf(page, await h.bidi.locate(page, "#popup"));
+      const tabsBefore = JSON.parse(textOf(await h.call("tabs_context", {}))).availableTabs.length;
+      await h.bidi.click(page, px, py);
+      const popup = await eventually(async () => {
+        const r = await h.call("tabs_context", {});
+        const { availableTabs } = JSON.parse(textOf(r).split("\n")[0]);
+        assert.equal(availableTabs.length, tabsBefore + 1);
+        return { tab: availableTabs.at(-1), text: textOf(r) };
+      });
+      assert.equal(popup.tab.url, "about:blank");
+      assert.match(popup.text, new RegExp(`Tab ${popup.tab.tabId}: a page load was blocked before it was sent`));
+      await h.call("tabs_close", { tabId: popup.tab.tabId });
+      // A listed site's frame never loads, so nothing of it reaches the page tree.
+      const framed = textOf(await h.call("navigate", { tabId, url: `${h.fixtures.a}/frames.html?b=${encodeURIComponent(blocked())}` }));
+      assert.match(framed, new RegExp(`Tab ${tabId}: a frame was blocked before it was sent: localhost is on your list`));
+      const tree = await h.call("read_page", { tabId });
+      assert.equal(tree.isError, false, textOf(tree));
+      assert.doesNotMatch(textOf(tree), /Frame button/);
+      // Firefox loads <object> and <embed> documents outside the frame request type.
+      const embeds = textOf(await h.call("navigate", { tabId, url: `${h.fixtures.a}/embed.html?to=${encodeURIComponent(`${blocked()}/basic.html`)}` }));
+      assert.match(embeds, /was blocked before it was sent: localhost/);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.deepEqual(sentToB().slice(before), []);
+    } finally {
+      await h.call("tabs_close", { tabId });
+    }
+  });
+
+  test("a tab whose page or frame loaded before its site was listed can only be navigated away or closed", async () => {
+    await setList("block", []);
+    const page = await openTab("/basic.html?listed-later", blocked());
+    const framed = await openTab(`/frames.html?b=${encodeURIComponent(blocked())}&listed-later`);
+    try {
+      assert.match(textOf(await h.call("read_page", { tabId: framed })), /Frame button/);
+      await setList("block", ["localhost"]);
+      for (const [tabId, reason] of [[page, "localhost is on your list of sites Claude may not use"], [framed, "it holds a frame from a site Claude may not use \\(localhost is on your list of sites Claude may not use\\)"]]) {
+        for (const [tool, args] of [["read_page", {}], ["get_page_text", {}], ["find", { query: "button" }], ["computer", { action: "screenshot" }], ["computer", { action: "type", text: "x" }], ["form_input", { ref: "ref_1", value: "x" }]]) {
+          const r = await h.call(tool, { tabId, ...args });
+          assert.equal(r.isError, true, `${tool} on tab ${tabId}`);
+          assert.match(textOf(r), new RegExp(`^${tool}: Claude can't use tab ${tabId}: ${reason}\\. Navigate it to another site or close it\\.$`));
+        }
+      }
+      const listedTab = JSON.parse(textOf(await h.call("tabs_context", {}))).availableTabs.find((t) => t.tabId === page);
+      assert.equal(listedTab.title, REFUSED_TITLE);
+      const away = await h.call("navigate", { tabId: page, url: `${h.fixtures.a}/basic.html?away` });
+      assert.equal(away.isError, false, textOf(away));
+      assert.equal((await h.call("read_page", { tabId: page })).isError, false);
+      // Firefox can bring the listed page back from its back-forward cache without a request, so no filter sees it;
+      // its title stays hidden and the tab is refused again.
+      const back = textOf(await h.call("navigate", { tabId: page, url: "back" }));
+      assert.match(back, new RegExp(`(Tab ${page}: a page load was blocked before it was sent: localhost|— "${REFUSED_TITLE.replace(/[()]/g, "\\$&")}")`));
+      if (!/was blocked/.test(back)) assert.equal((await h.call("read_page", { tabId: page })).isError, true);
+      assert.equal((await h.call("tabs_close", { tabId: framed })).isError, false);
+    } finally {
+      await h.call("tabs_close", { tabId: page }).catch(() => {});
+      await h.call("tabs_close", { tabId: framed }).catch(() => {});
+      await setList("block", []);
+    }
+  });
+
+  test("in allow-only mode Claude can use only the listed sites", async () => {
+    await setList("allow", ["127.0.0.1"]);
+    const tabId = await openTab("/basic.html?allowed");
+    try {
+      const refused = await h.call("navigate", { tabId, url: `${blocked()}/basic.html?not-listed` });
+      assert.equal(textOf(refused), "navigate: localhost is not on your list of sites Claude may use, so Firefox did not open it.");
+      assert.equal((await h.call("read_page", { tabId })).isError, false);
+    } finally {
+      await h.call("tabs_close", { tabId });
+      await setList("block", []);
+    }
+  });
+});

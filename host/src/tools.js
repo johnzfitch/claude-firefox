@@ -19,7 +19,7 @@ export const TOOLS = [
   },
   {
     name: "navigate",
-    description: 'Load a URL in a tab, or go "back" / "forward" in its history. Waits up to 15 seconds for the page to finish loading and returns the final URL and title. URLs without a scheme get https://. Only http and https addresses, and about:blank, can be opened.',
+    description: 'Load a URL in a tab, or go "back" / "forward" in its history. Waits up to 15 seconds for the page to finish loading and returns the final URL and title. URLs without a scheme get https://. Only http and https addresses, and about:blank, can be opened, and the user may have listed sites Claude may not use (or the only sites it may use); Firefox does not send those requests, and their tabs can only be navigated away or closed.',
     inputSchema: { type: "object", properties: { url: { type: "string", description: 'URL to load, or "back" / "forward".' }, tabId }, required: ["url", "tabId"] },
   },
   {
@@ -30,7 +30,7 @@ export const TOOLS = [
       "* Prefer ref targets from read_page or find over coordinates when you have them.",
       "* Click the center of elements.",
       "* Clicks, type and key wait up to 0.5 s for a navigation to start and then up to 10 s for it to finish, and report where the page went.",
-      "* In this session's tabs, alert() is dismissed, confirm() answers OK and prompt() returns its default text; the result shows each dialog and the answer given.",
+      "* In this session's tabs, alert() is dismissed, confirm() answers Cancel and prompt() returns its default text; the result shows each dialog and the answer given. To answer OK to a confirm(), such as \"Delete this item?\", repeat the click, type or key with accept_confirm: true. \"Leave page?\" checks are skipped, and the result says when a page had one.",
       '* key takes space-separated keys or chords, e.g. "Enter", "Tab", "shift+Tab", "cmd+a", "Page_Down". Use "cmd" on macOS.',
     ].join("\n"),
     inputSchema: {
@@ -62,6 +62,7 @@ export const TOOLS = [
         duration: { type: "number", minimum: 0, maximum: 30, description: "Seconds to wait (wait action), up to 30." },
         region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4, description: "[x0, y0, x1, y1] in screenshot pixels (zoom action)." },
         repeat: { type: "integer", minimum: 1, maximum: 100, description: "Repeat the key sequence this many times (key action). Default 1." },
+        accept_confirm: { type: "boolean", description: "Answer OK, instead of Cancel, to confirm() dialogs this click, type or key action raises. Only for an action the user asked for." },
         scale: { type: "number", minimum: 0.1, maximum: 1, description: "Shrink the returned screenshot or zoom image by this factor to save tokens. Coordinates always refer to the full-size frame reported with the image." },
         tabId,
       },

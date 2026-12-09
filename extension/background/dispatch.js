@@ -1,9 +1,13 @@
 import { STOPPED_MESSAGE } from "./control.js";
 
 // ownOrigin is the add-on's own address prefix, as runtime.getURL("") gives it. Its pages hold the controls only the user may press.
-export function createDispatcher({ tools, sessions, activity, control, dialogs, send, ownOrigin, approval }) {
+// Calls that a tab on a refused site still takes, so Claude can leave it.
+const LEAVES = new Set(["navigate", "tabs_close"]);
+
+export function createDispatcher({ tools, sessions, activity, control, dialogs, send, ownOrigin, approval, sites }) {
   if (!ownOrigin) throw new Error("createDispatcher needs the add-on's own origin");
   if (!approval) throw new Error("createDispatcher needs the session approval");
+  if (!sites) throw new Error("createDispatcher needs the site filter");
   const tabQueues = new Map();
 
   function enqueue(tabId, fn) {
@@ -29,6 +33,10 @@ export function createDispatcher({ tools, sessions, activity, control, dialogs, 
         const tab = await sessions.ownedTab(sessionId, tabId);
         // Firefox already keeps the add-on's scripts out of its own pages; this also covers the calls that need no script.
         if (String(tab.url ?? "").startsWith(ownOrigin)) throw new Error(`${tool}: tab ${tabId} shows one of this add-on's own pages, which Claude can't use. Use another tab.`);
+        if (!LEAVES.has(tool)) {
+          const refused = await sites.refusalFor(tab);
+          if (refused) throw new Error(`${tool}: Claude can't use tab ${tabId}: ${refused}. Navigate it to another site or close it.`);
+        }
         await sessions.activate(tab);
         activity.start(tab.id);
         try {
@@ -44,15 +52,18 @@ export function createDispatcher({ tools, sessions, activity, control, dialogs, 
   }
 
   async function notes({ sessionId, tool }) {
-    if (tool === "tabs_context" || !approval.isAllowed(sessionId)) return [];
+    if (!approval.isAllowed(sessionId)) return [];
+    const blocked = sites.take(sessionId).map((text) => ({ type: "text", text }));
+    if (tool === "tabs_context") return blocked;
     const changes = await sessions.tabChanges(sessionId).catch(() => "");
-    return changes ? [{ type: "text", text: changes }] : [];
+    return changes ? [...blocked, { type: "text", text: changes }] : blocked;
   }
 
   return async function dispatch(msg) {
     if (msg.type === "session_closed") {
       // Forgotten before the first await, so a call for the same ID that arrives meanwhile is asked about again.
       approval.forget(msg.sessionId);
+      sites.forget(msg.sessionId);
       await control.close(msg.sessionId);
       return;
     }

@@ -14,10 +14,11 @@ function setup(tools, ownedTab = async (_sessionId, tabId) => ({ id: tabId, url:
   const activity = { start: (id) => events.push(["start", id]), end: (id) => events.push(["end", id]) };
   const dialogs = { take: (tabId, sessionId) => (tabId === 5 && sessionId === "s" ? ['Dialog: alert("Hi") → dismissed'] : []) };
   const sessions = { ownedTab, activate: async (tab) => activated.push(tab.id), tabChanges: async () => changes, close: async (id) => closed.push(id) };
-  return { dispatch: createDispatcher({ tools, sessions, activity, control: { run: (_id, fn) => fn(new AbortController().signal), close: async (id) => closed.push(id) }, dialogs, send: (m) => sent.push(m), ownOrigin: OWN, approval: ALLOW_ALL }), sent, closed, events, activated };
+  return { dispatch: createDispatcher({ tools, sessions, activity, control: { run: (_id, fn) => fn(new AbortController().signal), close: async (id) => closed.push(id) }, dialogs, send: (m) => sent.push(m), ownOrigin: OWN, approval: ALLOW_ALL, sites: OPEN_SITES }), sent, closed, events, activated };
 }
 const OWN = "moz-extension://0b0f6d2e-1111-4111-8111-000000000001/";
 const ALLOW_ALL = { check() {}, isAllowed: () => true, forget() {} };
+const OPEN_SITES = { refusalFor: async () => null, take: () => [], forget() {} };
 const call = (tool, args = {}, id = "1:1") => ({ type: "call", id, sessionId: "s", tool, args });
 
 test("string results become text content carrying the call id", async () => {
@@ -71,6 +72,7 @@ test("tab-scoped calls are refused on the add-on's own pages, before the tab is 
 test("the dispatcher can't be made without the add-on's own origin", () => {
   assert.throws(() => createDispatcher({ tools: {}, sessions: {}, activity: {}, control: {}, dialogs: {}, send: () => {}, approval: ALLOW_ALL }), /own origin/);
   assert.throws(() => createDispatcher({ tools: {}, sessions: {}, activity: {}, control: {}, dialogs: {}, send: () => {}, ownOrigin: OWN }), /approval/);
+  assert.throws(() => createDispatcher({ tools: {}, sessions: {}, activity: {}, control: {}, dialogs: {}, send: () => {}, ownOrigin: OWN, approval: ALLOW_ALL }), /site filter/);
 });
 
 test("numeric-string tab IDs are accepted and missing ones rejected", async () => {
@@ -137,7 +139,7 @@ test("Stop rejects the running and queued calls of the session with one result e
   const ran = [];
   const tools = { slow: { tabScoped: true, run: ({ args, signal }) => { ran.push(args.n); return new Promise((resolve) => signal.addEventListener("abort", () => resolve("late"), { once: true })); } } };
   const sent = [];
-  const dispatch = createDispatcher({ tools, sessions, activity: { start() {}, end() {} }, control, dialogs: { take: () => [] }, send: (m) => sent.push(m), ownOrigin: OWN, approval: ALLOW_ALL });
+  const dispatch = createDispatcher({ tools, sessions, activity: { start() {}, end() {} }, control, dialogs: { take: () => [] }, send: (m) => sent.push(m), ownOrigin: OWN, approval: ALLOW_ALL, sites: OPEN_SITES });
   const first = dispatch(call("slow", { tabId: 1, n: 1 }, "1:1"));
   const second = dispatch(call("slow", { tabId: 1, n: 2 }, "1:2"));
   await new Promise((resolve) => setImmediate(resolve));
@@ -166,7 +168,7 @@ test("a call that Stop rejected leaves its dialog reports for the next call", as
     look: { tabScoped: true, run: async () => "ok" },
   };
   const sent = [];
-  const dispatch = createDispatcher({ tools, sessions, activity: { start() {}, end() {} }, control, dialogs, send: (m) => sent.push(m), ownOrigin: OWN, approval: ALLOW_ALL });
+  const dispatch = createDispatcher({ tools, sessions, activity: { start() {}, end() {} }, control, dialogs, send: (m) => sent.push(m), ownOrigin: OWN, approval: ALLOW_ALL, sites: OPEN_SITES });
   const running = dispatch(call("slow", { tabId: 1 }, "1:1"));
   await new Promise((resolve) => setImmediate(resolve));
   dialogs.add(1, "s", { kind: "alert", message: "Saved", answer: null });
@@ -194,7 +196,7 @@ test("a session that isn't allowed gets the approval error, and nothing of the c
   const sessions = { tabChanges: async () => { touched.push("tabChanges"); return "Tabs changed: x"; } };
   const control = { run: async () => { touched.push("control.run"); } };
   const tools = { look: { tabScoped: true, run: async () => { touched.push("run"); return "ok"; } }, list: { tabScoped: false, run: async () => { touched.push("run"); return "ok"; } } };
-  const dispatch = createDispatcher({ tools, sessions, activity: {}, control, dialogs: {}, send: (m) => sent.push(m), ownOrigin: OWN, approval });
+  const dispatch = createDispatcher({ tools, sessions, activity: {}, control, dialogs: {}, send: (m) => sent.push(m), ownOrigin: OWN, approval, sites: OPEN_SITES });
   await dispatch(call("look", { tabId: 5 }));
   await dispatch(call("list"));
   assert.deepEqual(sent.map((m) => [m.isError, m.content.map((c) => c.text)]), [[true, ["waiting"]], [true, ["waiting"]]]);
@@ -207,7 +209,7 @@ test("session_closed forgets the approval before anything else is awaited", asyn
   const control = { close: async () => { log.push("close"); await new Promise((resolve) => { release = resolve; }); }, run: (_id, fn) => fn(new AbortController().signal) };
   const approval = { check: () => { log.push("check"); throw new Error("waiting"); }, isAllowed: () => false, forget: (id) => log.push(`forget ${id}`) };
   const sent = [];
-  const dispatch = createDispatcher({ tools: { list: { tabScoped: false, run: async () => "ok" } }, sessions: {}, activity: {}, control, dialogs: {}, send: (m) => sent.push(m), ownOrigin: OWN, approval });
+  const dispatch = createDispatcher({ tools: { list: { tabScoped: false, run: async () => "ok" } }, sessions: {}, activity: {}, control, dialogs: {}, send: (m) => sent.push(m), ownOrigin: OWN, approval, sites: OPEN_SITES });
   const closing = dispatch({ type: "session_closed", sessionId: "s" });
   // A call for the same ID that the host sent right after.
   await dispatch(call("list"));
@@ -215,4 +217,30 @@ test("session_closed forgets the approval before anything else is awaited", asyn
   assert.equal(sent[0].isError, true);
   release();
   await closing;
+});
+
+test("a tab on a refused site takes only navigate and tabs_close, and the reason reaches Claude", async () => {
+  const ran = [];
+  const tools = Object.fromEntries(["read_page", "computer", "navigate", "tabs_close"].map((name) => [name, { tabScoped: true, run: async () => { ran.push(name); return "ok"; } }]));
+  const sent = [];
+  const sites = { refusalFor: async (tab) => (tab.id === 5 ? "bank.test is on your list of sites Claude may not use" : null), take: () => [], forget() {} };
+  const sessions = { ownedTab: async (_s, tabId) => ({ id: tabId, url: "https://bank.test/" }), activate: async () => {}, tabChanges: async () => "" };
+  const dispatch = createDispatcher({ tools, sessions, activity: { start() {}, end() {} }, control: { run: (_id, fn) => fn(new AbortController().signal) }, dialogs: { take: () => [] }, send: (m) => sent.push(m), ownOrigin: OWN, approval: ALLOW_ALL, sites });
+  for (const tool of ["read_page", "computer", "navigate", "tabs_close"]) await dispatch(call(tool, { tabId: 5 }));
+  await dispatch(call("read_page", { tabId: 6 }));
+  assert.deepEqual(ran, ["navigate", "tabs_close", "read_page"]);
+  assert.equal(sent[0].isError, true);
+  assert.equal(sent[0].content[0].text, "read_page: Claude can't use tab 5: bank.test is on your list of sites Claude may not use. Navigate it to another site or close it.");
+});
+
+test("blocked loads are reported on the session's next call, once, and dropped when the session ends", async () => {
+  const notes = new Map([["s", ["Tab 7: a page load was blocked before it was sent: bank.test is on your list of sites Claude may not use."]], ["gone", ["x"]]]);
+  const sites = { refusalFor: async () => null, take: (id) => { const list = notes.get(id) ?? []; notes.delete(id); return list; }, forget: (id) => notes.delete(id) };
+  const sent = [];
+  const dispatch = createDispatcher({ tools: { tabs_context: { tabScoped: false, run: async () => "{}" } }, sessions: { tabChanges: async () => "" }, activity: {}, control: { run: (_id, fn) => fn(new AbortController().signal), close: async () => {} }, dialogs: {}, send: (m) => sent.push(m), ownOrigin: OWN, approval: ALLOW_ALL, sites });
+  await dispatch(call("tabs_context"));
+  await dispatch(call("tabs_context"));
+  assert.deepEqual(sent.map((m) => m.content.map((b) => b.text)), [["{}", "Tab 7: a page load was blocked before it was sent: bank.test is on your list of sites Claude may not use."], ["{}"]]);
+  await dispatch({ type: "session_closed", sessionId: "gone" });
+  assert.equal(notes.has("gone"), false);
 });

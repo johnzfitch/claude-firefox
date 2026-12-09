@@ -1,0 +1,13 @@
+<!doctype html><title>Routes</title>
+<h1>Routes</h1>
+<p><a id="same">Same tab link</a></p>
+<p><a id="blank" target="_blank">New tab link</a></p>
+<p><a id="redirect">Redirect link</a></p>
+<p><button id="popup">Open popup</button></p>
+<script>
+const to = new URLSearchParams(location.search).get("to");
+document.getElementById("same").href = to;
+document.getElementById("blank").href = to;
+document.getElementById("redirect").href = "/api/redirect?to=" + encodeURIComponent(to);
+document.getElementById("popup").onclick = () => window.open(to, "_blank", "popup,width=420,height=320");
+</script>

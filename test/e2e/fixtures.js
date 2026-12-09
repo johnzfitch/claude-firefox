@@ -6,8 +6,17 @@ import { fileURLToPath } from "node:url";
 const PAGES = fileURLToPath(new URL("./pages/", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".txt": "text/plain" };
 
+// Every request either server received, as "host path?query", so a test can show a request was never sent.
+const received = [];
+
 function handler(req, res) {
   const url = new URL(req.url, "http://fixture");
+  received.push(`${req.headers.host} ${url.pathname}${url.search}`);
+  if (url.pathname === "/api/redirect") {
+    res.writeHead(302, { location: url.searchParams.get("to") ?? "/" });
+    res.end();
+    return;
+  }
   if (url.pathname === "/api/ping") {
     res.writeHead(200, { "content-type": "application/json" });
     res.end('{"pong":true}');
@@ -38,6 +47,7 @@ export async function startFixtures() {
   return {
     a: `http://127.0.0.1:${a.address().port}`,
     b: `http://localhost:${b.address().port}`,
+    received: () => [...received],
     close: () => Promise.all([stop(a), stop(b)]),
   };
 }

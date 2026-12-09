@@ -6,7 +6,8 @@ export const NO_SESSION_MESSAGE = "This session has no window yet. Call tabs_con
 export const NEEDS_GROUPS_MESSAGE = "Claude sessions in this browser need tab groups. Set browser.tabs.groups.enabled to true in about:config.";
 
 // A grouped session lives in a tab group of the user's window and owns only the tabs in that group, plus its popup windows.
-export function createSessions(api, { onLoaded = () => {}, grouped = false } = {}) {
+// titleOf gives the title Claude is shown for a tab.
+export function createSessions(api, { onLoaded = () => {}, grouped = false, titleOf = (tab) => tab.title } = {}) {
   const records = new Map();
   const creating = new Map();
   const recovering = new Map();
@@ -168,7 +169,7 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false } = {
       }
       const tabs = await tabsOf(rec);
       rec.known = new Set(tabs.map((t) => t.id));
-      return { availableTabs: tabs.map((t) => ({ tabId: t.id, title: t.title, url: t.url })), windowId: rec.main };
+      return { availableTabs: tabs.map((t) => ({ tabId: t.id, title: titleOf(t), url: t.url })), windowId: rec.main };
     },
 
     async createTab(sessionId) {
@@ -198,9 +199,10 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false } = {
 
     // A session page that opens a tab keeps it in the session's window and group; one that opens a popup
     // gets a fresh single-tab window, which joins the session. Tabs in other windows never do.
-    async adoptOpened(tab) {
-      if (tab.openerTabId == null) return;
-      const opener = await api.tabs.get(tab.openerTabId).catch(() => null);
+    // openerId names the opening tab when Firefox gave the tab no openerTabId, as it does for a popup window.
+    async adoptOpened(tab, openerId = tab.openerTabId) {
+      if (openerId == null) return;
+      const opener = await api.tabs.get(openerId).catch(() => null);
       const rec = opener && recordOfTab(opener);
       if (!rec) return;
       if (rec.windows.has(tab.windowId)) {
@@ -253,7 +255,7 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false } = {
       const tabs = await tabsOf(rec);
       const before = rec.known ?? new Set(tabs.map((t) => t.id));
       rec.known = new Set(tabs.map((t) => t.id));
-      const opened = tabs.filter((t) => !before.has(t.id)).map((t) => `opened ${t.id} ${JSON.stringify(t.title ?? "")} ${t.url}`);
+      const opened = tabs.filter((t) => !before.has(t.id)).map((t) => `opened ${t.id} ${JSON.stringify(titleOf(t) ?? "")} ${t.url}`);
       const closed = [...before].filter((id) => !rec.known.has(id)).map((id) => `closed ${id}`);
       return opened.length || closed.length ? `Tabs changed: ${[...opened, ...closed].join("; ")}` : "";
     },

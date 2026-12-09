@@ -28,7 +28,7 @@ const clampInt = (value, min, max, fallback) => {
 };
 const image = (shot) => ({ type: "image", data: shot.base64, mimeType: shot.mimeType });
 
-export function computerTool({ api, content, capture, watch = watchNavigation }) {
+export function computerTool({ api, content, capture, sites, confirms, watch = watchNavigation }) {
   async function act(tab, frameId, op, opArgs, action) {
     let frame = frameId;
     let args = { ...opArgs, guard: await guardFor(api, tab, frameId, action) };
@@ -76,7 +76,7 @@ export function computerTool({ api, content, capture, watch = watchNavigation })
       const [first, ...notOpened] = result.opened ?? [];
       // The address comes from the page, so it gets the same check as navigate, on the same string that is opened.
       const url = first === undefined ? null : String(first);
-      const refused = url ? webAddressError(url) : null;
+      const refused = url ? webAddressError(url) ?? sites.refusal(url) : null;
       if (refused) text += ` (new-tab link not opened: ${refused})`;
       else if (url) {
         const opened = await api.tabs.create({ url, openerTabId: tab.id, windowId: tab.windowId, active: false });
@@ -153,6 +153,15 @@ export function computerTool({ api, content, capture, watch = watchNavigation })
   }
 
   async function run({ tab, args, signal }) {
+    if (args.accept_confirm != null && typeof args.accept_confirm !== "boolean") throw new Error("computer: accept_confirm must be true or false");
+    if (args.accept_confirm === true) {
+      if (!SETTLING.has(args.action)) throw new Error(`computer: accept_confirm works only with clicks, type and key, not ${args.action}`);
+      return confirms.confirmingDuring(tab, () => settle(tab, args, signal));
+    }
+    return settle(tab, args, signal);
+  }
+
+  async function settle(tab, args, signal) {
     if (!SETTLING.has(args.action)) return perform(tab, args, signal);
     const navigation = watch(api, tab.id, { signal });
     let result;

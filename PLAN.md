@@ -183,6 +183,30 @@ From the Phase 2 review's "left for later": a reused session ID now has to be al
 
 **Done when:** Claude cannot read, screenshot or type into a blocked site by any route covered in tests (direct navigate, link click, redirect, popup, embedded frame).
 
+### Result (done 2026-12-09)
+
+Done, with the departures below. The "Done when" line is pinned by end-to-end tests with `localhost` listed: Claude's `navigate`, a same-tab link, a redirect, a new-tab link, a popup the page opens on a real click, a frame and an `<object>`/`<embed>` embedded in another page all fail to load it, and the test server's request log shows no request reached it. A page and a frame that loaded *before* the site was listed (or came back from the back-forward cache) refuse `read_page`, `get_page_text`, `find`, screenshots, typing and `form_input`, and still take `navigate` and `tabs_close`. Each of four parts was removed in turn and the site tests failed each time: the request filter, the popup's source tab, the dispatcher's check, and the settings page's `isTrusted` checks. Unit: 368 tests, 357 pass, 11 skipped on Windows. End-to-end in Nightly 164.0a1: 60 of 60.
+
+- **Probed in Nightly first** (`.baseline/probe-phase4.txt`):
+  - A cancelled top-level load leaves the tab on its previous page (a new tab stays `about:blank`), so nothing of the site shows, and `navigate` returns within about 2 s instead of waiting out its 15 s.
+  - `onBeforeRequest` fires again for a server redirect's target, so it is cancelled.
+  - `back` to a listed page that loaded before the site was listed can bring it back from Firefox's back-forward cache with no request, so no filter sees it. The end-to-end test showed this. `navigate` then hides the title, and the dispatcher refuses the tab as it would any page loaded before listing.
+  - A cancelled frame stays `about:blank`.
+  - A frame that loaded before its site was listed still appears in `read_page`, which is why the dispatcher checks every frame, not only the tab's address.
+- **The site list** (`extension/background/sites.js`) holds host names. An entry such as `https://Mail.Example.com/x` or `*.example.com` becomes `mail.example.com` or `example.com`. A site covers its subdomains on a dot boundary; an IP address only itself. Until the stored list loads, and if it can't be read, every web address is refused. No tool reads or changes it. The settings page sends its changes to the background, which takes them only from that page's top frame; the page acts only on trusted clicks and key presses. It checks the click on *Add*, the Enter key and the click on a mode, not the submit or change events, which Firefox fires as trusted even when a script started them.
+- **The request filter** (`sitefilter.js`) cancels `main_frame`, `sub_frame` and `object` loads (`<object>` and `<embed>`; tested) in a session's tabs, and in tabs a session's tab opened. It returns at once while the list is empty in block mode, which is how it ships, so it costs ordinary browsing nothing then. It applies whether or not the session is stopped. Each cancel becomes a note on the session's next result, naming the tab.
+- **Popups.** Firefox gives a tab it opens as a popup *window* no `openerTabId` (probed), so upstream never adopted such popups into the session at all, despite its comment and unit tests saying so. `webNavigation.onCreatedNavigationTarget` names the source tab before the popup's first request, and now feeds both the filter and the session's adoption.
+- **The dispatcher's check** refuses every tab-scoped call except `navigate` and `tabs_close` on a tab whose address or any frame is refused. The error quotes the list entry, not the page's address. `tabs_context`, the "Tabs changed" note and `navigate`'s result show such a tab's address but not its title. `navigate` and new-tab links check the target first, for a clear error.
+- **`confirm()`** answers Cancel, and the result says how to answer OK: repeat the click, type or key with `accept_confirm: true`. That sets OK in every frame of the tab (one `executeScript` across all frames before the action starts) and back to Cancel when the action ends, including its wait for a navigation, a failure or Stop. A frame that loads meanwhile asks for the current setting. Tested in a cross-origin frame.
+- **"Leave page?"** is still skipped, and reported when the page had a check: when it set `onbeforeunload` or called `window.addEventListener("beforeunload", …)`. To see the second, `dialogs.js` wraps the page's `window.addEventListener`. The wrapper only notes the event type and passes every call through. An end-to-end test shows pages' listeners, `once` and removal still work, in a session tab and outside every session. A probe showed the same in a tab left open across an add-on reload. A `beforeunload` the page fires itself isn't reported.
+
+Departures from the plan:
+
+- **Only page and frame loads are blocked**, as planned, but the plan's "so your cookies never go out" was too broad. A page Claude may use can still send `fetch`, XHR, image or script requests to a listed site. Firefox's Total Cookie Protection normally gives those a separate cookie jar. Written down in `SECURITY.md`.
+- **The plan's backstop "checks the tab's current address."** It also checks every frame, for the reason above.
+- **The settings page** is the add-on's options page (`options_ui`, opened in a tab) and is also linked from the toolbar panel. The panel link wasn't tested.
+- **The bridge changed** (`host/src/tools.js`: the `accept_confirm` argument and new descriptions), so both the add-on and the bridge need reinstalling.
+
 ## Phase 5: smaller footprint on your normal browsing (large, uncertain)
 
 - **Easy part:** only record network requests and console output for tabs Claude owns (`extension/background/logs.js`). Today it records every tab.

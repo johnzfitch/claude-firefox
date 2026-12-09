@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Claude Code Bridge settings</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif; }
+  body { margin: 0 auto; padding: 18px 20px; max-width: 640px; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  h2 { font-size: 15px; margin: 20px 0 8px; }
+  p { margin: 0 0 10px; }
+  fieldset { border: 0; margin: 0 0 12px; padding: 0; }
+  label { display: block; padding: 2px 0; }
+  form { display: flex; gap: 8px; margin: 0 0 8px; }
+  input[type="text"] { flex: 1; font: inherit; padding: 4px 8px; }
+  button { font: inherit; padding: 4px 12px; border-radius: 5px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; align-items: center; gap: 8px; padding: 3px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+  li span { flex: 1; font-family: ui-monospace, monospace; }
+  .note { opacity: .8; }
+  #error:empty, #warning[hidden] { display: none; }
+  #error { color: #c50000; }
+  @media (prefers-color-scheme: dark) { #error { color: #ff8a8a; } }
+  #warning { font-weight: 650; }
+</style>
+<h1>Claude Code Bridge settings</h1>
+
+<h2>Sites</h2>
+<p class="note">These apply only to Claude's tabs. Your own tabs are never affected.</p>
+<fieldset id="mode">
+  <label><input type="radio" name="mode" value="block"> Claude may use any site except the ones listed</label>
+  <label><input type="radio" name="mode" value="allow"> Claude may use only the sites listed</label>
+</fieldset>
+<p id="warning" hidden>The list is empty, so Claude can't open any site.</p>
+<form id="add">
+  <input type="text" id="site" placeholder="example.com" autocomplete="off" spellcheck="false" aria-label="Site to add">
+  <button type="button" id="add-button">Add</button>
+</form>
+<p id="error" role="alert"></p>
+<ul id="sites"></ul>
+<p class="note" id="empty">No sites are listed.</p>
+<p class="note">A site covers its subdomains: example.com also covers www.example.com and mail.example.com. An IP address covers only itself. Firefox doesn't send the request for a page or frame from a site Claude may not use, and Claude can't read, screenshot or type into a tab that shows one.</p>
+<script src="options.js"></script>

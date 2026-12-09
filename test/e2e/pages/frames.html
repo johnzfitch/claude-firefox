@@ -3,4 +3,4 @@
 <h1>Frame host</h1>
 <iframe id="same" srcdoc="<button>Same-origin button</button>"></iframe>
 <iframe id="cross" title="Cross-origin frame"></iframe>
-<script>document.getElementById("cross").src = new URLSearchParams(location.search).get("b") + "/frame-inner.html";</script>
+<script>document.getElementById("cross").src = new URLSearchParams(location.search).get("b") + "/frame-inner.html" + (location.search.includes("confirm") ? "?confirm" : "");</script>

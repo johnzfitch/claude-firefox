@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { computerTool } from "../../extension/background/tools/computer.js";
 
-function setup(replies = {}, { suffix = "" } = {}) {
+function setup(replies = {}, { suffix = "", refused = () => null } = {}) {
   const calls = [];
   const created = [];
   const grouped = [];
@@ -32,9 +32,20 @@ function setup(replies = {}, { suffix = "" } = {}) {
     watched.push(watcher);
     return watcher;
   };
-  const { computer } = computerTool({ api, content, capture, watch });
+  const confirming = [];
+  const confirms = {
+    async confirmingDuring(tab, fn) {
+      confirming.push(["on", tab.id]);
+      try {
+        return await fn();
+      } finally {
+        confirming.push(["off", tab.id]);
+      }
+    },
+  };
+  const { computer } = computerTool({ api, content, capture, watch, confirms, sites: { refusal: refused } });
   const tab = { id: 1, url: "https://a.test/", windowId: 3, groupId: 9 };
-  return { run: (args, signal) => computer.run({ tab, args, signal }), calls, created, grouped, watched };
+  return { run: (args, signal) => computer.run({ tab, args, signal }), calls, created, grouped, watched, confirming };
 }
 
 test("coordinate clicks map to CSS pixels, accept numeric strings and carry the host guard", async () => {
@@ -75,6 +86,30 @@ test("a new-tab link that is not http or https is reported and not opened", asyn
     assert.match(await run({ action: "left_click", ref: "ref_4" }), /^Clicked ref_4 \(new-tab link not opened: only http and https addresses can be opened, not [a-z-]+:\)$/);
     assert.deepEqual(created, []);
   }
+});
+
+test("a new-tab link to a refused site is reported and not opened", async () => {
+  const { run, created } = setup({ "0:input.click": { opened: ["https://bank.test/login"], point: { x: 1, y: 2 } } }, { refused: (url) => (url.includes("bank.test") ? "bank.test is on your list of sites Claude may not use" : null) });
+  assert.equal(await run({ action: "left_click", ref: "ref_4" }), "Clicked ref_4 (new-tab link not opened: bank.test is on your list of sites Claude may not use)");
+  assert.deepEqual(created, []);
+});
+
+test("accept_confirm answers OK for the whole action, including its wait for navigation, and is refused elsewhere", async () => {
+  const { run, confirming, watched } = setup({ "0:input.click": { point: { x: 1, y: 2 } } }, { suffix: "→ Navigated" });
+  assert.equal(await run({ action: "left_click", ref: "ref_4", accept_confirm: true }), "Clicked ref_4 → Navigated");
+  assert.deepEqual(confirming, [["on", 1], ["off", 1]]);
+  assert.equal(watched.length, 1);
+  await run({ action: "left_click", ref: "ref_4", accept_confirm: false });
+  await run({ action: "left_click", ref: "ref_4" });
+  assert.equal(confirming.length, 2);
+  await assert.rejects(run({ action: "screenshot", accept_confirm: true }), /accept_confirm works only with clicks, type and key/);
+  await assert.rejects(run({ action: "left_click", ref: "ref_4", accept_confirm: "yes" }), /must be true or false/);
+});
+
+test("accept_confirm is switched off again when the action fails", async () => {
+  const { run, confirming } = setup({ "0:input.click": () => { throw new Error("gone"); } });
+  await assert.rejects(run({ action: "left_click", ref: "ref_4", accept_confirm: true }), /gone/);
+  assert.deepEqual(confirming, [["on", 1], ["off", 1]]);
 });
 
 test("a click opens at most one new tab and says how many new-tab links it did not open", async () => {

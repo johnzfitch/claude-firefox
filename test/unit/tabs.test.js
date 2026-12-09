@@ -4,6 +4,8 @@ import { JSDOM } from "jsdom";
 import { tabTools, withScheme } from "../../extension/background/tools/tabs.js";
 import { framesSettled } from "../../extension/background/navigation.js";
 
+const OPEN = { ready: Promise.resolve(), refusal: () => null };
+
 const top = { frameId: 0, parentFrameId: -1 };
 const child = { frameId: 7, parentFrameId: 0 };
 const loaded = { ...child, url: "http://b.test/inner.html" };
@@ -119,7 +121,7 @@ test("navigate waits for the page load when the process-switch abort arrives whi
     },
   };
   let returned = false;
-  const result = tabTools({ api }).navigate.run({ tab: { id: 1 }, args: { url } }).finally(() => { returned = true; });
+  const result = tabTools({ api, sites: OPEN }).navigate.run({ tab: { id: 1 }, args: { url } }).finally(() => { returned = true; });
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(returned, false);
   fire("completed");
@@ -134,9 +136,17 @@ test("withScheme prefixes https to scheme-less URLs including host:port and keep
 test("navigate refuses anything but http, https and about:blank before touching the tab", async () => {
   const updated = [];
   const api = { tabs: { update: async (id, props) => { updated.push(props.url); } }, webNavigation: {} };
-  const navigate = (url) => tabTools({ api }).navigate.run({ tab: { id: 1 }, args: { url } });
+  const navigate = (url) => tabTools({ api, sites: OPEN }).navigate.run({ tab: { id: 1 }, args: { url } });
   const refused = ["file:///C:/Users/me/.ssh/id_rsa", "moz-extension://5f1c/background/background.html", "view-source:https://a.test/", "data:text/html,hi", "javascript:void 0", "about:config", "ftp://a.test/", "  about:addons  "];
   for (const url of refused) await assert.rejects(navigate(url), /^Error: navigate: (only http and https addresses can be opened, not [a-z-]+:|that is not a valid address)$/, url);
+  assert.deepEqual(updated, []);
+});
+
+test("navigate refuses a site the user listed before touching the tab", async () => {
+  const updated = [];
+  const api = { tabs: { update: async (id, props) => { updated.push(props.url); } }, webNavigation: {} };
+  const sites = { ready: Promise.resolve(), refusal: (url) => (url.includes("bank.test") ? "bank.test is on your list of sites Claude may not use" : null) };
+  await assert.rejects(tabTools({ api, sites }).navigate.run({ tab: { id: 1 }, args: { url: "www.bank.test/login" } }), /^Error: navigate: bank\.test is on your list of sites Claude may not use, so Firefox did not open it\.$/);
   assert.deepEqual(updated, []);
 });
 

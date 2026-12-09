@@ -1,7 +1,9 @@
-const KINDS = new Set(["alert", "confirm", "prompt"]);
+const KINDS = new Set(["alert", "confirm", "prompt", "leave"]);
 const MAX_PER_TAB = 20;
 
 export function formatDialog({ kind, message, answer }) {
+  if (kind === "leave") return "Dialog: the page had a \"Leave page?\" check, which was skipped; anything unsaved on it may be lost.";
+  if (kind === "confirm" && !answer) return `Dialog: confirm(${JSON.stringify(message)}) → Cancel. To answer OK, repeat the action with accept_confirm: true.`;
   const given = kind === "alert" ? "dismissed" : kind === "confirm" ? (answer ? "OK" : "Cancel") : JSON.stringify(answer);
   return `Dialog: ${kind}(${JSON.stringify(message)}) → ${given}`;
 }

@@ -1,0 +1,13 @@
+<!doctype html><title>Embeds</title>
+<h1>Embeds</h1>
+<div id="slot"></div>
+<script>
+const to = new URLSearchParams(location.search).get("to");
+const object = document.createElement("object");
+object.data = to + "?object";
+object.type = "text/html";
+const embed = document.createElement("embed");
+embed.src = to + "?embed";
+embed.type = "text/html";
+document.getElementById("slot").append(object, embed);
+</script>

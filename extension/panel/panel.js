@@ -35,6 +35,10 @@
   const send = (msg) => browser.runtime.sendMessage(msg).then(render, () => {});
 
   document.getElementById("stop-all").addEventListener("click", only(() => send({ type: "panel.stopAll" })));
+  document.getElementById("settings").addEventListener("click", (event) => {
+    event.preventDefault();
+    browser.runtime.openOptionsPage().then(() => window.close(), () => {});
+  });
   send({ type: "panel.state" });
   setInterval(() => send({ type: "panel.state" }), 1000);
 })();

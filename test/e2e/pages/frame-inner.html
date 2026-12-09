@@ -1,4 +1,4 @@
 <!doctype html><title>Inner</title>
 <style>body{margin:0} button{position:absolute;left:10px;top:10px;width:150px;height:40px}</style>
-<button onclick="document.getElementById('out').textContent = 'frame clicked'">Frame button</button>
+<button onclick="document.getElementById('out').textContent = location.search === '?confirm' ? 'frame confirm ' + confirm('Frame confirm?') : 'frame clicked'">Frame button</button>
 <p id="out" style="margin-top:80px">not clicked yet</p>
