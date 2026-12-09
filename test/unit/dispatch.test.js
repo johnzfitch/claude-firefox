@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { STOPPED_MESSAGE, createControl } from "../../extension/background/control.js";
 import { createDialogLog } from "../../extension/background/dialogs.js";
 import { createDispatcher } from "../../extension/background/dispatch.js";
+import { createStops } from "../../extension/background/stops.js";
+import { fakeStorage } from "./helpers/storage.js";
 
 function setup(tools, ownedTab = async (_sessionId, tabId) => ({ id: tabId, url: "https://example.test/", active: true }), { changes = "" } = {}) {
   const sent = [];
@@ -131,7 +133,7 @@ test("Stop rejects the running and queued calls of the session with one result e
     setStopped: async (id, value) => { if (value) stopped.add(id); else stopped.delete(id); },
     setStatus: async () => {},
   };
-  const control = createControl({ sessions, idleAfterMs: 5 });
+  const control = createControl({ sessions, stops: createStops(fakeStorage()), idleAfterMs: 5 });
   const ran = [];
   const tools = { slow: { tabScoped: true, run: ({ args, signal }) => { ran.push(args.n); return new Promise((resolve) => signal.addEventListener("abort", () => resolve("late"), { once: true })); } } };
   const sent = [];
@@ -157,7 +159,7 @@ test("a call that Stop rejected leaves its dialog reports for the next call", as
     setStopped: async (id, value) => { if (value) stopped.add(id); else stopped.delete(id); },
     setStatus: async () => {},
   };
-  const control = createControl({ sessions, idleAfterMs: 5 });
+  const control = createControl({ sessions, stops: createStops(fakeStorage()), idleAfterMs: 5 });
   const dialogs = createDialogLog();
   const tools = {
     slow: { tabScoped: true, run: ({ signal }) => new Promise((resolve) => signal.addEventListener("abort", () => resolve("late"), { once: true })) },

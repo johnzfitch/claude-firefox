@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { createPresence } from "../../extension/background/presence.js";
 import { NEEDS_GROUPS_MESSAGE, NO_SESSION_MESSAGE, createSessions } from "../../extension/background/sessions.js";
 
+const NO_STOPS = { ready: Promise.resolve(), has: () => false };
+
 function fakeApi({ groups: groupsEnabled = true, noGroupApi = false } = {}) {
   let nextTab = 1;
   let nextWindow = 10;
@@ -378,7 +380,7 @@ test("a restored window of a session no call has touched shows no pill and leave
   const { api, addTab } = fakeApi();
   const ctx = await createSessions(api).context(ID, { createIfEmpty: true });
   const restarted = createSessions(api);
-  const presence = createPresence({ api, content: { call: async () => {} }, sessions: restarted });
+  const presence = createPresence({ api, content: { call: async () => {} }, sessions: restarted, stops: NO_STOPS });
   const userTab = addTab({ windowId: ctx.windowId, url: "https://bank.test/" });
   assert.equal(await presence.stateFor(userTab), null);
   assert.equal(await presence.dialogsEnabled(userTab), false);
@@ -390,7 +392,7 @@ test("a restored window of a session no call has touched shows no pill and leave
 test("a window carrying a session's value but not in its record belongs to no session", async () => {
   const { api, addTab, addWindow, values } = fakeApi();
   const sessions = createSessions(api);
-  const presence = createPresence({ api, content: { call: async () => {} }, sessions });
+  const presence = createPresence({ api, content: { call: async () => {} }, sessions, stops: NO_STOPS });
   const old = await sessions.context(ID, { createIfEmpty: true });
   sessions.windowRemoved(old.windowId);
   await sessions.context(ID, { createIfEmpty: true });

@@ -2,23 +2,24 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { STOPPED_MESSAGE, createControl } from "../../extension/background/control.js";
 import { createSessions } from "../../extension/background/sessions.js";
+import { createStops } from "../../extension/background/stops.js";
+import { fakeStorage } from "./helpers/storage.js";
 
 function fakeSessions() {
-  const stopped = new Set();
+  const labels = new Set();
   const statuses = [];
   const sessions = {
-    isStopped: async (id) => stopped.has(id),
-    setStopped: async (id, value) => { if (value) stopped.add(id); else stopped.delete(id); },
+    setStopped: async (id, value) => { if (value) labels.add(id); else labels.delete(id); },
     setStatus: async (id, status) => { statuses.push([id, status]); },
   };
-  return { sessions, statuses };
+  return { sessions, statuses, labels };
 }
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test("calls get a live abort signal and mark the session busy, then idle", async () => {
   const { sessions, statuses } = fakeSessions();
-  const control = createControl({ sessions, idleAfterMs: 5 });
+  const control = createControl({ sessions, stops: createStops(fakeStorage()), idleAfterMs: 5 });
   let seen;
   assert.equal(await control.run("s", async (signal) => { seen = signal; return "ok"; }), "ok");
   assert.equal(seen.aborted, false);
@@ -29,7 +30,7 @@ test("calls get a live abort signal and mark the session busy, then idle", async
 test("Stop rejects the running call at once and aborts its signal", async () => {
   const { sessions } = fakeSessions();
   const changes = [];
-  const control = createControl({ sessions, onChange: async (id) => { changes.push(id); }, idleAfterMs: 5 });
+  const control = createControl({ sessions, stops: createStops(fakeStorage()), onChange: async (id) => { changes.push(id); }, idleAfterMs: 5 });
   let signal;
   const running = control.run("s", (s) => { signal = s; return new Promise(() => {}); });
   await tick();
@@ -41,7 +42,7 @@ test("Stop rejects the running call at once and aborts its signal", async () => 
 
 test("a stopped session refuses calls until Resume, and other sessions are unaffected", async () => {
   const { sessions } = fakeSessions();
-  const control = createControl({ sessions, idleAfterMs: 5 });
+  const control = createControl({ sessions, stops: createStops(fakeStorage()), idleAfterMs: 5 });
   await control.stop("s");
   await assert.rejects(control.run("s", async () => "no"), { message: STOPPED_MESSAGE });
   assert.equal(await control.run("other", async () => "yes"), "yes");
@@ -55,21 +56,18 @@ test("Stop takes effect before the slow persist finishes", async () => {
   const { sessions } = fakeSessions();
   const persisted = sessions.setStopped;
   sessions.setStopped = async (id, value) => { await sleep(30); return persisted(id, value); };
-  const control = createControl({ sessions, idleAfterMs: 5 });
+  const control = createControl({ sessions, stops: createStops(fakeStorage()), idleAfterMs: 5 });
   const stopping = control.stop("s");
   await assert.rejects(control.run("s", async () => "no"), { message: STOPPED_MESSAGE });
   await stopping;
 });
 
-test("Stop that lands while a call looks up the stopped state still refuses the call", async () => {
+test("Stop that lands while a call waits for the saved stops to load still refuses the call", async () => {
   const { sessions } = fakeSessions();
-  const lookup = sessions.isStopped;
-  sessions.isStopped = async (id) => {
-    const value = await lookup(id);
-    await sleep(20);
-    return value;
-  };
-  const control = createControl({ sessions, idleAfterMs: 5 });
+  const storage = fakeStorage();
+  const get = storage.get;
+  storage.get = async (key) => { await sleep(20); return get(key); };
+  const control = createControl({ sessions, stops: createStops(storage), idleAfterMs: 5 });
   let ran = false;
   const call = control.run("s", async () => { ran = true; return "delivered"; });
   await sleep(1);
@@ -82,7 +80,7 @@ test("close closes the session, aborts running calls and reports the tabs that l
   const { sessions } = fakeSessions();
   sessions.close = async () => [{ id: 1 }];
   let reported;
-  const control = createControl({ sessions, onClosed: async (tabs) => { reported = tabs; }, idleAfterMs: 5 });
+  const control = createControl({ sessions, stops: createStops(fakeStorage()), onClosed: async (tabs) => { reported = tabs; }, idleAfterMs: 5 });
   const running = control.run("s", () => new Promise(() => {}));
   await tick();
   await control.close("s");
@@ -161,15 +159,35 @@ function fakeApi() {
   return { api, counts, tabs, windows, groups, values, addTab, addWindow, closeWindow };
 }
 
-test("closing the main window of a stopped session lets the next call start a fresh one", async () => {
+test("a stopped session stays stopped after its window closes, until Resume", async () => {
   const { api, closeWindow } = fakeApi();
   const sessions = createSessions(api);
-  const control = createControl({ sessions, idleAfterMs: 5 });
+  const control = createControl({ sessions, stops: createStops(fakeStorage()), idleAfterMs: 5 });
   const id = "abcd1234-0000-4000-8000-000000000000";
   const first = await control.run(id, () => sessions.context(id, { createIfEmpty: true }));
   await control.stop(id);
   closeWindow(first.windowId);
   sessions.windowRemoved(first.windowId);
+  await assert.rejects(control.run(id, () => sessions.context(id, { createIfEmpty: true })), { message: STOPPED_MESSAGE });
+  await control.resume(id);
   const again = await control.run(id, () => sessions.context(id, { createIfEmpty: true }));
   assert.notEqual(again.windowId, first.windowId);
+});
+
+test("a Stop is saved, so a reloaded add-on still refuses the session, and the session's end removes it", async () => {
+  const { sessions } = fakeSessions();
+  const storage = fakeStorage();
+  const before = createControl({ sessions: { ...sessions, close: async () => [] }, stops: createStops(storage), idleAfterMs: 5 });
+  await before.stop("s");
+  const after = createControl({ sessions: { ...sessions, close: async () => [] }, stops: createStops(storage), idleAfterMs: 5 });
+  await assert.rejects(after.run("s", async () => "no"), { message: STOPPED_MESSAGE });
+  assert.equal(after.isStopped("s"), true);
+  await after.close("s");
+  assert.equal(after.isStopped("s"), false);
+  const later = createControl({ sessions, stops: createStops(storage), idleAfterMs: 5 });
+  assert.equal(await later.run("s", async () => "yes"), "yes");
+});
+
+test("control can't be made without the stop store", () => {
+  assert.throws(() => createControl({ sessions: fakeSessions().sessions }), /stop store/);
 });

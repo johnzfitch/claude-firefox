@@ -36,7 +36,7 @@ test("--version prints the package version and unknown commands print the usage 
   assert.equal(bad.stderr, `${USAGE}\n`);
 });
 
-test("the install summary says what happened with Claude Code and shows the config for other clients", () => {
+test("the install summary says what happened with Claude Code, and that other clients are refused", () => {
   const base = { appDir: "/app", manifestPath: "/m.json", warnings: [], claudeCommand: 'claude mcp add --scope user claude-firefox -- "/node" "/app/cli.js" mcp --identity=release', mcpConfig: { mcpServers: { "claude-firefox": { command: "/node", args: ["/app/cli.js", "mcp", "--identity=release"] } } } };
   const registered = formatInstall({ ...base, claudeStatus: "registered" });
   assert.match(registered, /^Installed Claude Code Bridge \(hardened fork\) \d+\.\d+\.\d+\n/);
@@ -44,7 +44,8 @@ test("the install summary says what happened with Claude Code and shows the conf
   assert.match(registered, /Native messaging: {2}\/m\.json\n/);
   assert.ok(registered.includes(`  Upload folder:     ${path.join("/app", "uploads")} (file_upload reads only from here and the folders listed in ${path.join("/app", "upload-folders.json")})\n`));
   assert.match(registered, /Claude Code: registered the "claude-firefox" MCP server\./);
-  assert.match(registered, /"command": "\/node"/);
+  assert.match(registered, /This bridge serves only Claude Code; other MCP clients get an error on every call\./);
+  assert.doesNotMatch(registered, /mcpServers|"command"/);
   assert.match(registered, /npm run build/);
   assert.doesNotMatch(registered, /addons\.mozilla\.org/);
   assert.match(formatInstall({ ...base, claudeStatus: "not-found" }), /Claude Code: `claude` was not found on PATH\. Register the server with:\n {2}claude mcp add/);

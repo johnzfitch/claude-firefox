@@ -8,11 +8,10 @@ function setup() {
   const stopped = new Set();
   const sessions = {
     sessionOfTab: async (tab) => membership.get(tab.id) ?? null,
-    isStopped: async (id) => stopped.has(id),
     sessionTabs: async (id) => [...membership].filter(([, s]) => s === id).map(([tabId]) => ({ id: tabId })),
   };
   const content = { call: async (tabId, frameId, op, args) => { calls.push([tabId, op, args.state]); } };
-  const presence = createPresence({ api: { tabs: { sendMessage: async (tabId, message) => { calls.push([tabId, "dialogs.enable", message.args.on]); } } }, content, sessions });
+  const presence = createPresence({ api: { tabs: { sendMessage: async (tabId, message) => { calls.push([tabId, "dialogs.enable", message.args.on]); } } }, content, sessions, stops: { ready: Promise.resolve(), has: (id) => stopped.has(id) } });
   return { presence, calls, membership, stopped };
 }
 
@@ -71,8 +70,8 @@ test("a tab moving into or out of a group is refreshed, and other updates before
   let onUpdated;
   const refreshed = [];
   const tabs = { onUpdated: { addListener: (fn) => { onUpdated = fn; } }, onAttached: { addListener: () => {} }, onRemoved: { addListener: () => {} }, sendMessage: async () => {} };
-  const sessions = { sessionOfTab: async () => "s", isStopped: async () => false };
-  createPresence({ api: { tabs }, content: { call: async (tabId) => { refreshed.push(tabId); } }, sessions }).install();
+  const sessions = { sessionOfTab: async () => "s" };
+  createPresence({ api: { tabs }, content: { call: async (tabId) => { refreshed.push(tabId); } }, sessions, stops: { ready: Promise.resolve(), has: () => false } }).install();
   onUpdated(1, { groupId: 5 }, { id: 1 });
   onUpdated(2, { title: "x" }, { id: 2 });
   await new Promise((resolve) => setImmediate(resolve));

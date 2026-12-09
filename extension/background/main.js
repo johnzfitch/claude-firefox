@@ -9,7 +9,9 @@ import { createLogStore, installLogListeners } from "./logs.js";
 import { connectNative } from "./native.js";
 import { createPresence } from "./presence.js";
 import { HOST_NAME } from "./identity.js";
+import { createPanel } from "./panel.js";
 import { createSessions } from "./sessions.js";
+import { createStops } from "./stops.js";
 import { logTools } from "./tools/logs.js";
 import { pageTools } from "./tools/page.js";
 import { computerTool } from "./tools/computer.js";
@@ -23,9 +25,14 @@ const grouped = api.runtime.getBrowserInfo().then((info) => info.zen != null, ()
 const sessions = createSessions(api, { grouped, onLoaded: (sessionId) => { presence.refreshSession(sessionId).catch(() => {}); } });
 const activity = createActivity({ api, content });
 const capture = createCapture({ api, content });
-const presence = createPresence({ api, content, sessions });
-const control = createControl({ sessions, onChange: (sessionId) => presence.refreshSession(sessionId), onClosed: (tabs) => presence.refreshTabs(tabs) });
+const stops = createStops(api.storage.local);
+const presence = createPresence({ api, content, sessions, stops });
+const control = createControl({ sessions, stops, onChange: (sessionId) => presence.refreshSession(sessionId), onClosed: (tabs) => presence.refreshTabs(tabs) });
 const approval = createApproval({ api });
+const panel = createPanel({ api, approval, control });
+api.commands.onCommand.addListener((command) => {
+  if (command === "stop-all") panel.stopAll().catch(() => {});
+});
 const store = createLogStore();
 const dialogs = createDialogLog();
 installLogListeners(api, store);
@@ -40,6 +47,8 @@ api.windows.onRemoved.addListener((windowId) => {
   sessions.windowRemoved(windowId).then((tabs) => presence.refreshTabs(tabs)).catch(() => {});
 });
 api.runtime.onMessage.addListener((msg, sender) => {
+  // panel checks that these come from its own page.
+  if (typeof msg?.type === "string" && msg.type.startsWith("panel.")) return panel.handle(msg, sender);
   if (!sender.tab) return undefined;
   // approval checks that these come from its own page in the prompt's tab.
   if (msg?.type === "approval.query") return approval.query(sender);

@@ -72,6 +72,9 @@ export function createApproval({ api }) {
 
     isAllowed: (sessionId) => state.get(sessionId) === "allowed",
 
+    // [sessionId, "waiting" | "allowed" | "denied"] for every session of the current connections.
+    known: () => [...state.entries()],
+
     // What the prompt page shows; null for any other sender. The page can ask before the window's creation has been reported.
     async query(sender) {
       await prompt?.window;

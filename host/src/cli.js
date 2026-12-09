@@ -34,7 +34,7 @@ export function parseArgs(argv) {
   return { command: "usage-error" };
 }
 
-export function formatInstall({ appDir, manifestPath, claudeStatus, claudeError, claudeCommand, mcpConfig, warnings = [] }) {
+export function formatInstall({ appDir, manifestPath, claudeStatus, claudeError, claudeCommand, warnings = [] }) {
   const name = IDENTITY.mcpName;
   const claude = {
     registered: `Claude Code: registered the "${name}" MCP server.`,
@@ -51,8 +51,7 @@ export function formatInstall({ appDir, manifestPath, claudeStatus, claudeError,
     "",
     claude,
     "",
-    "Other MCP clients: add this to their MCP configuration:",
-    JSON.stringify(mcpConfig, null, 2),
+    "This bridge serves only Claude Code; other MCP clients get an error on every call.",
     "",
     "Then load the add-on: run `npm run build` and install the .zip from web-ext-artifacts/ in about:addons (needs xpinstall.signatures.required set to false).",
   ].join("\n");

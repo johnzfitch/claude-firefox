@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { APPROVAL_PAGE, DENIED_MESSAGE, WAITING_MESSAGE } from "../../extension/background/approval.js";
 import { STOPPED_MESSAGE } from "../../extension/background/control.js";
+import { PANEL_PAGE } from "../../extension/background/panel.js";
 import { TOOLS } from "../../host/src/tools.js";
 import { imagesOf, startHarness, textOf } from "./harness.js";
 
@@ -588,6 +589,56 @@ describe("session approval", () => {
     assert.equal(opened.isError, false, textOf(opened));
     await other.close();
     assert.equal(await promptOpen(), false);
+  });
+});
+
+describe("toolbar panel", () => {
+  // The panel's own page, opened in a tab outside every session, where WebDriver BiDi can press its buttons.
+  async function openPanel() {
+    const { context } = await h.bidi.send("browsingContext.create", { type: "tab" });
+    await h.bidi.send("browsingContext.navigate", { context, url: h.bidi.addonPage(PANEL_PAGE), wait: "complete" });
+    return context;
+  }
+  // Presses the panel's buttons labelled text, one at a time, until none is left.
+  async function pressAll(context, text) {
+    const count = () => h.bidi.evaluate(context, `[...document.querySelectorAll("button")].filter((el) => el.textContent === ${JSON.stringify(text)}).length`);
+    for (let pressed = 0; pressed < 10; pressed += 1) {
+      const left = await count();
+      if (left === 0) return pressed;
+      const center = await h.bidi.evaluate(context, `(() => { const r = [...document.querySelectorAll("button")].find((el) => el.textContent === ${JSON.stringify(text)}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+      await h.bidi.click(context, center[0], center[1]);
+      await eventually(async () => assert.equal(await count(), left - 1));
+    }
+    throw new Error(`Still finding ${text} buttons`);
+  }
+
+  test("Stop all works from a tab outside every session, and a Stop outlives the session's window until Resume", async () => {
+    const other = await h.connect();
+    const panel = await openPanel();
+    try {
+      const ctx = JSON.parse(textOf(await other.call("tabs_context", { createIfEmpty: true })));
+      const tabId = ctx.availableTabs[0].tabId;
+      await other.call("navigate", { tabId, url: `${h.fixtures.a}/basic.html?panel-stop` });
+      const sessionTab = await h.bidi.contextOf("basic.html?panel-stop");
+      await eventually(async () => assert.equal(await h.bidi.evaluate(panel, `document.querySelectorAll("li").length >= 2`), true));
+      const stopAll = await h.bidi.evaluate(panel, `(() => { const r = document.getElementById("stop-all").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+      await h.bidi.click(panel, stopAll[0], stopAll[1]);
+      await eventually(async () => assert.equal(textOf(await other.call("tabs_context", {})), STOPPED_MESSAGE));
+      assert.equal(textOf(await h.call("tabs_context", {})), STOPPED_MESSAGE);
+      // Closing the session's only tab closes its window; before, that cleared the Stop.
+      await h.bidi.send("browsingContext.close", { context: sessionTab });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal(textOf(await other.call("tabs_context", { createIfEmpty: true })), STOPPED_MESSAGE);
+      assert.ok((await pressAll(panel, "Resume")) >= 2);
+      const reopened = await other.call("tabs_context", { createIfEmpty: true });
+      assert.equal(reopened.isError, false, textOf(reopened));
+      assert.notEqual(JSON.parse(textOf(reopened)).windowId, ctx.windowId);
+      assert.equal((await h.call("tabs_context", {})).isError, false);
+    } finally {
+      await pressAll(panel, "Resume").catch(() => {});
+      await h.bidi.send("browsingContext.close", { context: panel }).catch(() => {});
+      await other.close();
+    }
   });
 });
 

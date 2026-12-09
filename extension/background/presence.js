@@ -1,10 +1,11 @@
-export function createPresence({ api, content, sessions }) {
+export function createPresence({ api, content, sessions, stops }) {
   const marked = new Set();
 
   async function stateOf(tab) {
     const sessionId = await sessions.sessionOfTab(tab);
     if (!sessionId) return null;
-    return (await sessions.isStopped(sessionId)) ? "stopped" : "active";
+    await stops.ready;
+    return stops.has(sessionId) ? "stopped" : "active";
   }
 
   // Tabs outside sessions are only messaged when they need clearing, so ordinary browsing costs nothing.

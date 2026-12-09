@@ -126,8 +126,15 @@ async function connectBidi(port) {
     throw err;
   }
 
+  // The add-on's moz-extension:// address, learned from the first approval window.
+  let addonOrigin = null;
+
   return {
     send,
+    addonPage(page) {
+      if (!addonOrigin) throw new Error("No approval window has been seen yet, so the add-on's address is unknown");
+      return `${addonOrigin}${page}`;
+    },
     nextEvent(method, match = () => true, timeoutMs = 10_000) {
       return new Promise((resolve, reject) => {
         const listener = (msg) => {
@@ -177,8 +184,13 @@ async function connectBidi(port) {
     // Presses Allow or Deny in the session approval window with trusted input, and waits for the window to close.
     async answerApproval(allow = true) {
       let context = null;
-      const promptContext = async () => (await send("browsingContext.getTree", { maxDepth: 0 })).contexts.find((c) => c.url.includes(APPROVAL_PAGE))?.context ?? null;
-      await waitFor(async () => (context = await promptContext()) !== null, 10_000, () => "No session approval window opened");
+      const prompt = async () => (await send("browsingContext.getTree", { maxDepth: 0 })).contexts.find((c) => c.url.includes(APPROVAL_PAGE)) ?? null;
+      const promptContext = async () => (await prompt())?.context ?? null;
+      await waitFor(async () => {
+        const found = await prompt();
+        if (found) [context, addonOrigin] = [found.context, found.url.slice(0, found.url.indexOf(APPROVAL_PAGE))];
+        return found !== null;
+      }, 10_000, () => "No session approval window opened");
       const button = allow ? "allow" : "deny";
       // Allow is enabled a second after its window comes to the front.
       await waitFor(async () => plain(await script("script.evaluate", { expression: `!document.getElementById("${button}").disabled`, target: { context } })), 10_000, () => `${button} never became enabled`);

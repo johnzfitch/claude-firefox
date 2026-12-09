@@ -1,11 +1,12 @@
 export const STOPPED_MESSAGE = "The user pressed Stop in Firefox. Stop using the browser and ask the user how to continue. Browser calls fail until they press Resume.";
 export const IDLE_AFTER_MS = 20_000;
 
-export function createControl({ sessions, onChange = async () => {}, onClosed = async () => {}, idleAfterMs = IDLE_AFTER_MS }) {
+// stops holds which sessions are stopped (see stops.js); sessions only shows it in the window or tab group label.
+export function createControl({ sessions, stops, onChange = async () => {}, onClosed = async () => {}, idleAfterMs = IDLE_AFTER_MS }) {
+  if (!stops) throw new Error("createControl needs the stop store");
   const controllers = new Map();
   const running = new Map();
   const idleTimers = new Map();
-  const stopped = new Set();
 
   function controllerOf(sessionId) {
     let controller = controllers.get(sessionId);
@@ -38,7 +39,8 @@ export function createControl({ sessions, onChange = async () => {}, onClosed = 
     async run(sessionId, fn) {
       // Taken before the lookup, so a Stop that lands during it aborts this signal.
       const { signal } = controllerOf(sessionId);
-      if (stopped.has(sessionId) || (await sessions.isStopped(sessionId)) || signal.aborted) throw new Error(STOPPED_MESSAGE);
+      await stops.ready;
+      if (stops.has(sessionId) || signal.aborted) throw new Error(STOPPED_MESSAGE);
       begin(sessionId);
       try {
         return await new Promise((resolve, reject) => {
@@ -54,18 +56,21 @@ export function createControl({ sessions, onChange = async () => {}, onClosed = 
       }
     },
 
+    isStopped: (sessionId) => stops.has(sessionId),
+
     async stop(sessionId) {
-      stopped.add(sessionId);
+      const saved = stops.add(sessionId);
       controllers.get(sessionId)?.abort();
       controllers.delete(sessionId);
-      await sessions.setStopped(sessionId, true);
-      stopped.delete(sessionId);
+      await sessions.setStopped(sessionId, true).catch(() => {});
+      await saved;
       await onChange(sessionId);
     },
 
     async resume(sessionId) {
-      stopped.delete(sessionId);
-      await sessions.setStopped(sessionId, false);
+      const saved = stops.delete(sessionId);
+      await sessions.setStopped(sessionId, false).catch(() => {});
+      await saved;
       await onChange(sessionId);
     },
 
@@ -76,7 +81,7 @@ export function createControl({ sessions, onChange = async () => {}, onClosed = 
       clearTimeout(idleTimers.get(sessionId));
       idleTimers.delete(sessionId);
       running.delete(sessionId);
-      stopped.delete(sessionId);
+      await stops.delete(sessionId);
       await onClosed(tabs);
     },
   };

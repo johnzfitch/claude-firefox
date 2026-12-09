@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Claude sessions</title>
+<style>
+  :root { color-scheme: light dark; font: 13px/1.4 system-ui, sans-serif; }
+  body { margin: 0; padding: 12px 14px; min-width: 280px; }
+  h1 { font-size: 14px; margin: 0 0 8px; }
+  ul { list-style: none; margin: 0 0 10px; padding: 0; }
+  li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+  li .tag { font-weight: 650; }
+  li .state { flex: 1; opacity: .8; }
+  button { font: inherit; padding: 3px 10px; border-radius: 5px; }
+  #stop-all { width: 100%; padding: 6px; font-weight: 650; }
+  #empty:not([hidden]) { display: block; margin: 0 0 10px; opacity: .8; }
+</style>
+<h1>Claude sessions</h1>
+<p id="empty" hidden>No Claude Code session is connected.</p>
+<ul id="sessions"></ul>
+<button type="button" id="stop-all">Stop all</button>
+<script src="panel.js"></script>
