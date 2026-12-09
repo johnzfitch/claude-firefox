@@ -868,9 +868,12 @@ describe("site list", () => {
     await eventually(async () => assert.equal(await listed(), "mail.example.test"));
     assert.equal(await h.bidi.evaluate(settings, `document.getElementById("site").value`), "");
     // A click on Allow only, then on Remove, with an empty list warned about.
+    // The page redraws the list from the reply to that click; the Remove button to click is the new one.
+    await h.bidi.evaluate(settings, `(() => { document.querySelector("#sites li").dataset.before = "1"; return true; })()`);
     const [ax, ay] = await h.bidi.centerOf(settings, await h.bidi.locate(settings, 'input[value="allow"]'));
     await h.bidi.click(settings, ax, ay);
     await eventually(async () => assert.equal((await stored()).mode, "allow"));
+    await eventually(async () => assert.equal(await h.bidi.evaluate(settings, `document.querySelectorAll("#sites li").length === 1 && !document.querySelector("#sites li[data-before]")`), true));
     const [rx, ry] = await h.bidi.centerOf(settings, await h.bidi.locate(settings, "#sites button"));
     await h.bidi.click(settings, rx, ry);
     await eventually(async () => assert.deepEqual(await stored(), { mode: "allow", sites: [] }));
