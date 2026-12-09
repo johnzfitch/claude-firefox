@@ -115,7 +115,10 @@ export async function install({ homeDir = os.homedir(), platform = process.platf
   const appDir = appDirFor(homeDir, platform, env);
   const manifestPath = nativeManifestPath(homeDir, platform, env);
   const identityArg = `${IDENTITY_FLAG}${IDENTITY.name}`;
-  fs.mkdirSync(path.join(appDir, UPLOAD_SUBDIR), { recursive: true });
+  // Files put here for upload are private to you on macOS and Linux (Windows profile folders already are).
+  const uploads = path.join(appDir, UPLOAD_SUBDIR);
+  fs.mkdirSync(uploads, { recursive: true, mode: 0o700 });
+  if (platform !== "win32") fs.chmodSync(uploads, 0o700);
   const installedDir = await installCopy({ appDir, packageRoot, run, env, platform });
   const cliScript = path.join(installedDir, "host", "src", "cli.js");
   const hostScript = path.join(installedDir, "host", "src", "native-host.js");
@@ -183,7 +186,14 @@ export async function uninstall({ homeDir = os.homedir(), platform = process.pla
   if (!manifestPath.startsWith(appDir)) remove(manifestPath);
   // The user's upload-folder list, and any files they put in the upload folder, are theirs: keep them.
   const entries = fs.existsSync(appDir) ? fs.readdirSync(appDir) : [];
-  const isKept = (entry) => entry === UPLOAD_CONFIG_FILE || (entry === UPLOAD_SUBDIR && fs.readdirSync(path.join(appDir, entry)).length > 0);
+  const nonEmptyFolder = (dir) => {
+    try {
+      return fs.lstatSync(dir).isDirectory() && fs.readdirSync(dir).length > 0;
+    } catch {
+      return false;
+    }
+  };
+  const isKept = (entry) => entry === UPLOAD_CONFIG_FILE || (entry === UPLOAD_SUBDIR && nonEmptyFolder(path.join(appDir, entry)));
   const kept = entries.filter(isKept).map((entry) => path.join(appDir, entry));
   if (kept.length === 0) remove(appDir, { recursive: true });
   else for (const entry of entries) if (!isKept(entry)) remove(path.join(appDir, entry), { recursive: true });

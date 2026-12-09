@@ -73,9 +73,10 @@ export function computerTool({ api, content, capture, watch = watchNavigation })
       await moveCursor(tab.id, target.frameId, result.point);
       let text = `${verb} ${target.label}`;
       // Page script that runs during the click can make the content script report any number of links.
-      const [url, ...notOpened] = result.opened ?? [];
-      // The address comes from the page, so it gets the same check as navigate.
-      const refused = url ? webAddressError(String(url)) : null;
+      const [first, ...notOpened] = result.opened ?? [];
+      // The address comes from the page, so it gets the same check as navigate, on the same string that is opened.
+      const url = first === undefined ? null : String(first);
+      const refused = url ? webAddressError(url) : null;
       if (refused) text += ` (new-tab link not opened: ${refused})`;
       else if (url) {
         const opened = await api.tabs.create({ url, openerTabId: tab.id, windowId: tab.windowId, active: false });

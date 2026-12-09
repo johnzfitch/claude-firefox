@@ -15,8 +15,9 @@ export const BATCH_TIMEOUT_MS = 90_000;
 export const HANDSHAKE_TIMEOUT_MS = 5_000;
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 export const NOT_CONNECTED_MESSAGE = `Firefox extension not connected — is Firefox running with the add-on installed? If it is, the bridge may not be installed: ${REINSTALL_HINT}.`;
-// What the bridge's refusal codes mean (REFUSALS in native-host.js). Only these words reach Claude.
-const REFUSAL_MESSAGES = {
+// What the bridge's refusal codes mean (REFUSALS in native-host.js; a unit test checks the two lists match).
+// Only these words reach Claude.
+export const REFUSAL_MESSAGES = {
   session_in_use: "another connection is already using this session",
   bad_hello: "the bridge did not accept this server's greeting",
   hello_twice: "this server greeted the bridge twice",
@@ -71,6 +72,8 @@ export class BridgeClient {
     });
   }
 
+  // The socket is forgotten only when its close event fires, so the next call cannot open a new connection before
+  // the native host has seen the old one go: the host refuses a second connection for a live session.
   close() {
     this.#socket?.destroy();
   }

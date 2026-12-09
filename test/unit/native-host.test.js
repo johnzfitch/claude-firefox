@@ -9,6 +9,7 @@ import { PassThrough } from "node:stream";
 import { Decoder, FIREFOX_SPLIT_THRESHOLD, encode } from "../../host/src/framing.js";
 import { startNativeHost } from "../../host/src/native-host.js";
 import { tempAddress } from "./helpers/address.js";
+import { tempDir } from "./helpers/tempdir.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -23,7 +24,11 @@ function messageQueue(stream) {
       else queue.push(msg);
     }
   });
-  return { next: () => (queue.length ? Promise.resolve(queue.shift()) : new Promise((resolve) => waiters.push(resolve))) };
+  return {
+    next: () => (queue.length ? Promise.resolve(queue.shift()) : new Promise((resolve) => waiters.push(resolve))),
+    // Everything received and not yet read.
+    drain: () => queue.splice(0),
+  };
 }
 
 async function startHost(options = {}) {
@@ -117,11 +122,9 @@ test("with a key the host proves it even to a hello it refuses, so the refusal c
   owner.socket.destroy();
 });
 
-test("hellos and calls that break the protocol are refused and nothing reaches Firefox", async (t) => {
+test("hellos and calls that break the protocol are refused and no call reaches Firefox", async (t) => {
   const h = await startHost();
   t.after(() => h.host.close());
-  const forwarded = [];
-  h.fromHost.next().then((m) => forwarded.push(m));
   const cases = [
     ["a session id that is not a UUID", [{ type: "hello", sessionId: "s1" }], "bad_hello"],
     ["an upper-case UUID", [{ type: "hello", sessionId: S1.toUpperCase() }], "bad_hello"],
@@ -141,8 +144,9 @@ test("hellos and calls that break the protocol are refused and nothing reaches F
   garbled.socket.write(Buffer.from([5, 0, 0, 0, 0x7b, 0x7b, 0x7b, 0x7b, 0x7b]));
   assert.deepEqual(await refusedWith(garbled), { type: "rejected", code: "malformed_frame" });
   await sleep(50);
-  // Only the refused "a second hello" connection had a session; its close is the one thing Firefox hears.
-  assert.deepEqual(forwarded, [{ type: "session_closed", sessionId: S1 }]);
+  // Firefox hears no call. It hears session_closed from each refused connection that had opened a session first:
+  // the second-hello case and the two bad-call-id cases.
+  assert.deepEqual(h.fromHost.drain(), [1, 2, 3].map(() => ({ type: "session_closed", sessionId: S1 })));
 });
 
 test("a call for a tool Firefox does not run, or with args that are not an object, is answered with an error and the session goes on", async (t) => {
@@ -281,10 +285,39 @@ test("Firefox closing stdin stops the host accepting connections and removes the
 });
 
 test("with the Windows transport the host skips directory checks and reports a busy address", { skip: process.platform === "win32" && "Unix sockets and file modes" }, async (t) => {
-  const dir = fs.mkdtempSync("/tmp/cfb-win-");
+  const dir = tempDir("cfb-win-", "/tmp");
   fs.chmodSync(dir, 0o755);
   const address = path.join(dir, "bridge.sock");
   const first = await startNativeHost({ input: new PassThrough(), output: new PassThrough(), address, platform: "win32" });
   t.after(() => first.close());
   await assert.rejects(startNativeHost({ input: new PassThrough(), output: new PassThrough(), address, platform: "win32" }), { message: `Another native host is already serving ${address}` });
+});
+
+test("a refused client that never closes its end is cut off after about a second", async (t) => {
+  const h = await startHost();
+  t.after(() => h.host.close());
+  // allowHalfOpen keeps this end open after the host ends its side, as a client that ignores the refusal would.
+  // Such a client sees nothing more from a quiet connection, so each check writes and watches for the write failing.
+  const socket = net.connect({ path: h.socketPath, allowHalfOpen: true });
+  await once(socket, "connect");
+  let failed = false;
+  socket.on("error", () => { failed = true; });
+  socket.on("close", () => { failed = true; });
+  socket.write(encode({ type: "hello", sessionId: "not-a-uuid" }));
+  const writeTwice = async () => {
+    for (let i = 0; i < 2 && !socket.destroyed; i++) {
+      socket.write(encode({ type: "noise" }));
+      await sleep(50);
+    }
+    await sleep(100);
+  };
+  await sleep(300);
+  await writeTwice();
+  // A Windows named pipe has no half-close: ending the host's side closes the pipe at once, so the timer is only
+  // needed, and only visible, on Unix sockets.
+  if (process.platform !== "win32") assert.equal(failed, false, "the host closed the connection before the client could read the refusal");
+  await sleep(1200);
+  await writeTwice();
+  assert.equal(failed, true, "the host had not cut the connection off 1.9 s after refusing it");
+  socket.destroy();
 });

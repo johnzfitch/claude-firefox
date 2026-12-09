@@ -1,16 +1,17 @@
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { encode, onMessages } from "../../host/src/framing.js";
-import { BridgeClient, NOT_CONNECTED_MESSAGE, callTool } from "../../host/src/mcp-server.js";
-import { startNativeHost } from "../../host/src/native-host.js";
+import { BridgeClient, NOT_CONNECTED_MESSAGE, REFUSAL_MESSAGES, callTool } from "../../host/src/mcp-server.js";
+import { REFUSALS, startNativeHost } from "../../host/src/native-host.js";
 import { uploadFolders } from "../../host/src/uploads.js";
 import { TOOLS } from "../../host/src/tools.js";
 import { tempAddress } from "./helpers/address.js";
+import { tempDir } from "./helpers/tempdir.js";
 
 const ok = (text) => ({ content: [{ type: "text", text }], isError: false });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -66,7 +67,7 @@ test("browser_batch rejects nesting and bad action lists", async () => {
   await assert.rejects(callTool(bridge, "browser_batch", { actions: [] }), /1-50/);
 });
 
-const uploadDir = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cfb-upload-")));
+const uploadDir = () => fs.realpathSync(tempDir("cfb-upload-"));
 const uploadIn = (bridge, folders, paths) => callTool(bridge, "file_upload", { tabId: 1, ref: "ref_1", paths }, { uploadFolders: () => folders });
 
 test("file_upload reads files into base64 with names and mime types", async () => {
@@ -89,6 +90,8 @@ test("file_upload rejects directories and totals over 10 MB", async () => {
   assert.equal(bridge.calls.length, 0);
 });
 
+const NOT_ALLOWED = /^Error: file_upload: .* is not a file in the folders files can be uploaded from \(.*\), or it does not exist\. Ask the user to put the file in one of them, or to add its folder to upload-folders\.json themselves\.$/;
+
 test("file_upload reads only files inside the allowed folders", async () => {
   const base = uploadDir();
   const allowed = path.join(base, "uploads");
@@ -106,10 +109,9 @@ test("file_upload reads only files inside the allowed folders", async () => {
     path.join(allowed, "..", "secrets", "id_rsa"),
     path.join(allowed, "link", "id_rsa"),
     path.join(sibling, "x.txt"),
-    path.join(allowed, "missing.txt"),
   ];
-  for (const file of refused) await assert.rejects(uploadIn(bridge, [allowed], [file]), /^Error: file_upload: (.* is outside the folders files can be uploaded from \(.*\)\. Ask the user to put the file in one of them, or to add its folder to upload-folders\.json themselves\.|cannot open .* \(ENOENT\))$/, file);
-  await assert.rejects(uploadIn(bridge, [allowed], [path.join(allowed, "nested", "ok.txt"), path.join(outside, "id_rsa")]), /is outside the folders/);
+  for (const file of refused) await assert.rejects(uploadIn(bridge, [allowed], [file]), NOT_ALLOWED, file);
+  await assert.rejects(uploadIn(bridge, [allowed], [path.join(allowed, "nested", "ok.txt"), path.join(outside, "id_rsa")]), NOT_ALLOWED);
   assert.deepEqual(bridge.calls, []);
   await uploadIn(bridge, [path.join(base, "does-not-exist"), allowed], [path.join(allowed, "nested", "ok.txt")]);
   assert.equal(bridge.calls[0].args.files[0].name, "ok.txt");
@@ -117,6 +119,48 @@ test("file_upload reads only files inside the allowed folders", async () => {
     await uploadIn(bridge, [allowed.toUpperCase()], [path.join(allowed, "nested", "OK.TXT")]);
     assert.equal(bridge.calls[1].args.files[0].name, "ok.txt");
   }
+});
+
+test("file_upload gives the same answer for a missing file and one outside the folders, so it does not reveal which paths exist", async () => {
+  const base = uploadDir();
+  const allowed = path.join(base, "uploads");
+  fs.mkdirSync(allowed);
+  fs.writeFileSync(path.join(base, "exists.txt"), "x");
+  const bridge = fakeBridge(() => ok("uploaded"));
+  const message = async (file) => (await uploadIn(bridge, [allowed], [file]).catch((err) => err)).message.replace(file, "<path>");
+  const answers = [await message(path.join(base, "exists.txt")), await message(path.join(base, "missing.txt")), await message(path.join(allowed, "missing.txt"))];
+  assert.equal(new Set(answers).size, 1);
+  assert.match(`Error: ${answers[0]}`, NOT_ALLOWED);
+});
+
+test("file_upload refuses a hard link, which could name a file from outside the folders", async () => {
+  const base = uploadDir();
+  const allowed = path.join(base, "uploads");
+  fs.mkdirSync(allowed);
+  fs.writeFileSync(path.join(base, "id_rsa"), "secret");
+  fs.linkSync(path.join(base, "id_rsa"), path.join(allowed, "innocent.txt"));
+  const bridge = fakeBridge(() => ok("uploaded"));
+  await assert.rejects(uploadIn(bridge, [allowed], [path.join(allowed, "innocent.txt")]), /^Error: file_upload: .*innocent\.txt has more than one name \(a hard link\), so it may be a file from outside the upload folders\. Ask the user to copy the file in rather than link it\.$/);
+  assert.deepEqual(bridge.calls, []);
+});
+
+test("file_upload refuses to treat a whole drive or filesystem root as an upload folder", async () => {
+  const base = uploadDir();
+  fs.writeFileSync(path.join(base, "any.txt"), "x");
+  const root = path.parse(base).root;
+  const bridge = fakeBridge(() => ok("uploaded"));
+  await assert.rejects(uploadIn(bridge, [root], [path.join(base, "any.txt")]), /^Error: file_upload: .* is a whole drive or filesystem root, which would allow every file on it\. Ask the user to list a folder inside it in upload-folders\.json instead\.$/);
+  assert.deepEqual(bridge.calls, []);
+});
+
+test("file_upload refuses a named pipe in an upload folder instead of hanging on it", { skip: process.platform === "win32" && "named pipes (FIFOs) are a Unix file type" }, async () => {
+  const allowed = path.join(uploadDir(), "uploads");
+  fs.mkdirSync(allowed);
+  const fifo = path.join(allowed, "pipe");
+  const made = spawnSync("mkfifo", [fifo]);
+  assert.equal(made.status, 0, String(made.stderr));
+  const bridge = fakeBridge(() => ok("uploaded"));
+  await assert.rejects(uploadIn(bridge, [allowed], [fifo]), /is not a regular file/);
 });
 
 test("upload folders are the bridge's upload folder plus absolute folders listed in upload-folders.json", () => {
@@ -208,7 +252,7 @@ test("wait calls get their duration plus 10 s and other calls 30 s", async () =>
 });
 
 test("with the Windows transport the client skips directory checks", { skip: process.platform === "win32" && "Unix sockets and file modes" }, async (t) => {
-  const dir = fs.mkdtempSync("/tmp/cfb-win-");
+  const dir = tempDir("cfb-win-", "/tmp");
   fs.chmodSync(dir, 0o755);
   const address = path.join(dir, "bridge.sock");
   const host = await fakeHost(address, (msg, reply) => reply({ type: "result", id: msg.id, content: [{ type: "text", text: "ok" }], isError: false }));
@@ -306,4 +350,31 @@ test("on Windows a pipe server that never answers hello is refused once the hand
   await assert.rejects(client.call("tabs_create", {}, 3000), { message: UNVERIFIED });
   assert.ok(Date.now() - started < 1000);
   assert.deepEqual(host.received.map((m) => m.type), ["hello"]);
+});
+
+test("the MCP server has wording for every refusal code the native host sends, and no others", () => {
+  assert.deepEqual(Object.keys(REFUSAL_MESSAGES).sort(), Object.keys(REFUSALS).sort());
+  for (const [name, code] of Object.entries(REFUSALS)) assert.equal(code, name);
+});
+
+test("after its connection drops, the client reconnects to the real native host in the same session without being refused", async (t) => {
+  const address = tempAddress();
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const forwarded = [];
+  onMessages(output, (msg) => {
+    forwarded.push(msg);
+    if (msg.type === "call") input.write(encode({ type: "result", id: msg.id, content: [{ type: "text", text: "ok" }], isError: false }));
+  });
+  const host = await startNativeHost({ input, output, address, key: KEY, platform: process.platform });
+  const client = new BridgeClient({ address, key: KEY, sessionId: SESSION, platform: process.platform });
+  t.after(() => { client.close(); host.close(); });
+  for (let round = 0; round < 20; round++) {
+    assert.deepEqual(await client.call("tabs_context", {}, 2000), { content: [{ type: "text", text: "ok" }], isError: false }, `round ${round}`);
+    client.close();
+    // Let the close event reach the client, as it does when the pipe breaks under it.
+    await sleep(5);
+  }
+  assert.equal(forwarded.filter((m) => m.type === "call").length, 20);
+  assert.equal(forwarded.filter((m) => m.type === "call").every((m) => m.sessionId === SESSION), true);
 });

@@ -86,6 +86,27 @@ describe("tabs and navigation", () => {
     assert.match(textOf(await h.call("get_page_text", { tabId })), /Basic/);
   });
 
+  test("links to non-web addresses don't open, whether they target a new tab or the same tab", async () => {
+    const tabId = await openTab("/links.html");
+    const linkRef = async (name) => new RegExp(`link "${name}" \\[(ref_\\d+)\\]`).exec(textOf(await h.call("read_page", { tabId })))[1];
+    const tabCount = async () => JSON.parse(textOf(await h.call("tabs_context"))).availableTabs.length;
+    const urlOf = async () => JSON.parse(textOf(await h.call("tabs_context"))).availableTabs.find((t) => t.tabId === tabId).url;
+    const before = await tabCount();
+    // The add-on opens new-tab links itself, so it checks them.
+    const r = await h.call("computer", { action: "left_click", tabId, ref: await linkRef("New tab view-source") });
+    assert.match(textOf(r), /^Clicked ref_\d+ \(new-tab link not opened: only http and https addresses can be opened, not view-source:\)/);
+    assert.equal(await tabCount(), before);
+    // Same-tab links are followed by Firefox, which refuses these from page content.
+    for (const name of ["Same tab view-source", "Same tab file", "Same tab about config"]) {
+      await h.call("computer", { action: "left_click", tabId, ref: await linkRef(name) });
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      assert.match(await urlOf(), /\/links\.html$/, name);
+    }
+    // Control: an ordinary link clicked the same way is followed.
+    await h.call("computer", { action: "left_click", tabId, ref: await linkRef("Same tab basic") });
+    await eventually(async () => assert.match(await urlOf(), /\/basic\.html$/));
+  });
+
   test("resize_window resizes the tab's window", async () => {
     const tabId = await openTab("/basic.html");
     assert.equal(textOf(await h.call("resize_window", { tabId, width: 1280, height: 900 })), "Resized window to 1280x900");
@@ -351,7 +372,7 @@ describe("file_upload and browser_batch", () => {
     const outside = fileURLToPath(new URL("../../package.json", import.meta.url));
     const r = await h.call("file_upload", { tabId, ref, paths: [outside] });
     assert.equal(r.isError, true);
-    assert.match(textOf(r), /is outside the folders files can be uploaded from/);
+    assert.match(textOf(r), /is not a file in the folders files can be uploaded from .*, or it does not exist\./);
   });
 
   test("browser_batch runs steps in order and stops at the first error", async () => {

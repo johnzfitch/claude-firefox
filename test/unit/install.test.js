@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { findExecutable, install, runCommand, stableNodePath, uninstall } from "../../host/src/install.js";
+import { tempDir } from "./helpers/tempdir.js";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const ADDON_ID = JSON.parse(fs.readFileSync(path.join(REPO, "extension/manifest.json"), "utf8")).browser_specific_settings.gecko.id;
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "cfb-install-"));
+const tmp = () => tempDir("cfb-install-");
 const PIPE = /^\\\\\.\\pipe\\johnzfitch-claude-firefox-[0-9a-f]{32}\n$/;
 const KEY = /^[0-9a-f]{64}\n$/;
 const SDK = "node_modules/@modelcontextprotocol/sdk/package.json";

@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { IDENTITIES } from "../../host/src/identity.js";
 import { EXTENSION_ID, HOST_NAME, IDENTITY, PACKAGE_VERSION, REGISTRY_KEY, appDirFor, bridgeAddress, bridgeKey, nativeManifestPath, newPipeName, socketPathFor, useIdentity, verifySocketDir } from "../../host/src/paths.js";
+import { tempDir } from "./helpers/tempdir.js";
 
-const tempRoot = () => fs.mkdtempSync(path.join(os.tmpdir(), "cfb-paths-"));
+const tempRoot = () => tempDir("cfb-paths-");
 
 test("verifySocketDir accepts a private directory owned by the current user", { skip: process.platform === "win32" && "Unix sockets and file modes" }, async () => {
   const dir = path.join(tempRoot(), "private");

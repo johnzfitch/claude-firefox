@@ -4,15 +4,21 @@
 const WEB = new Set(["http:", "https:"]);
 export const BLANK = "about:blank";
 
+// An address can come from a page, so the message never repeats it: a scheme is at most 32 characters, and an
+// address that doesn't parse is not quoted at all.
+const MAX_SCHEME_SHOWN = 32;
+
 export function webAddressError(url) {
   if (url === BLANK) return null;
   let parsed;
   try {
     parsed = new URL(url);
   } catch {
-    return `"${url}" is not a valid address`;
+    return "that is not a valid address";
   }
-  return WEB.has(parsed.protocol) ? null : `only http and https addresses can be opened, not ${parsed.protocol}`;
+  if (WEB.has(parsed.protocol)) return null;
+  const scheme = parsed.protocol.length > MAX_SCHEME_SHOWN ? `${parsed.protocol.slice(0, MAX_SCHEME_SHOWN)}…` : parsed.protocol;
+  return `only http and https addresses can be opened, not ${scheme}`;
 }
 
 export function assertWebAddress(url, action) {

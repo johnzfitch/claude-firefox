@@ -11,7 +11,7 @@ Claude Code drives your everyday Firefox Nightly through an add-on and bridge th
 I have now read all of the add-on and bridge source (about 3,300 lines; not the tests). Four things I said earlier were wrong or too strong:
 
 1. **"Require the secret key from every client" would not help.** The key is a file your own account can read, so any program running as you could read it too. The real weaknesses are different: the bridge lets a client name any session ID, and nothing in Firefox asks you before a new session starts. Phase 2 and 3 fix those.
-2. **Attaching to an existing session needs its full ID.** That ID is random and not shown anywhere (the window title shows 4 characters). The realistic misuse is a program opening its *own* session, which appears as a new window behind yours.
+2. **Attaching to an existing session needs its full ID.** That ID is random and not shown anywhere (the window title shows 4 characters). *Corrected in Phase 2:* the add-on stores the full ID on the session's windows, and Firefox writes it to the profile's session file, so any program running as you can read it. The realistic misuse is a program opening its *own* session, which appears as a new window behind yours.
 3. **Confirmation popups can't be forwarded to Claude as a question.** `confirm()` must answer immediately. The workable design is: answer Cancel by default, tell Claude, and let Claude opt in to OK for one specific action.
 4. **A local install does not pin dependencies today.** The installer packs the project and runs `npm install`, which ignores the lockfile, so the 94 packages behind the one direct dependency (the MCP SDK) are resolved fresh each time. Phase 1 changes the install to use the locked versions.
 
@@ -64,7 +64,7 @@ Rename every identity so an upstream install can never collide with or talk to t
 - The "install from addons.mozilla.org" hint in `host/src/cli.js`
 - The host name string in `extension/background/main.js`
 
-Change the install so nothing is downloaded at install time:
+Change the install so it fetches only the locked versions, checked against their hashes (`npm ci` still downloads them from the registry):
 
 - Replace the pack-and-`npm install` step. *As built:* the installer copies the bridge's code, `package.json` and `package-lock.json` into `<app dir>/app` and runs `npm ci --omit=dev --ignore-scripts` there. That installs exactly the locked versions, checked against their integrity hashes, with no install scripts. It stages into `app.new` and swaps it in only on success. This replaced the original idea of pointing Firefox at the clone itself, so that editing or switching branches in the clone doesn't change the live bridge.
 - Remove `release.yml`, `amo-metadata.json` and the npm publish config. Keep CI and tests.
@@ -94,7 +94,7 @@ Same environment as Phase 0. Commits on `hardened`: `89b56de` (identity and inst
 
 | Fix | Where | Test |
 |---|---|---|
-| Bind each session ID to the first connection that names it; refuse a second `hello` for a live ID and any `call` whose ID differs from its connection's | `host/src/native-host.js` | `native-host.test.js` |
+| Bind each session ID to the first connection that names it; refuse a second `hello` for a live ID. *As built:* a `call` always runs in its own connection's session, whatever ID it names (upstream already ignored that field), rather than being refused | `host/src/native-host.js` | `native-host.test.js` |
 | Only `http:`, `https:` and `about:blank` may be opened, on both routes that hand an address to Firefox: `navigate`, and the new tab opened when Claude clicks a link (that address comes from the page) | `extension/background/tools/tabs.js`, `tools/computer.js` | `tabs.test.js`, `computer.test.js` |
 | `file_upload` only reads files under allowed folders, compared after resolving symlinks; default is one dedicated upload folder, plus folders you list in a config file (not the working folder, which would expose files like `.env`) | `host/src/mcp-server.js` | `mcp-server.test.js` |
 | Validate message shapes from the socket before forwarding to Firefox | `host/src/native-host.js` | `native-host.test.js` |
@@ -103,16 +103,35 @@ Same environment as Phase 0. Commits on `hardened`: `89b56de` (identity and inst
 
 ### Result (done 2026-12-09)
 
-All four rows are done. Each has a test that fails against the code before it (`2b1c95c`) and passes after; all nine new unit tests were run against that code and failed. CI run 48226604895 passed on Windows, macOS and Linux.
+All four rows are done. Each has at least one test that fails against the code before it (`2b1c95c`) and passes after: nine of the new tests were run against that code and all failed, three of them by timing out. One rewritten test (calls run in the announced session) passes on the old code too, because upstream already behaved that way. CI run 48226604895 passed the unit tests on Windows, macOS and Linux and the end-to-end tests on Windows and Linux (CI has no macOS end-to-end job).
 
 - **Sessions.** The native host ties a session ID to the connection that first announces it. A second `hello` with a live ID is refused (`session_in_use`); nothing from that connection reaches Firefox, and its closing doesn't end the owner's session. Calls always run in the connection's own session, whatever `sessionId` they carry.
   - *Demonstrated against upstream* (with a local script, not committed): a second connection naming a live ID got its call run in the victim's session, received the result, and ended the victim's session when it disconnected.
   - *Ended sessions.* A clean disconnect removes the stored ID from the session's windows, so a later connection with that ID gets a fresh window. A session that ended without one (Firefox restarted, host died) keeps its ID on its restored windows, and the next connection naming it adopts them. That is by design for reconnecting; Phase 3's per-session approval, kept in memory only, covers it.
   - *The ID can be found.* The add-on stores the full session ID with `sessions.setWindowValue`, and Firefox writes it to `sessionstore-backups/recovery.jsonlz4` in the profile. Checked in a throwaway test profile: the ID was there within 25 s. So any program running as the user can find a live session and take it over. It could also just open its own session, so the extra reach is the victim's open tabs and ending its session: low severity.
-- **Message shapes.** `hello` needs a lowercase UUID and at most a 256-character string nonce; a second `hello`, a call before `hello`, a call id that isn't a positive integer, and a malformed frame are refused. Refusals are fixed codes, and the MCP server words them itself, so no text from the pipe's other end reaches Claude. With a key, the host proves it before refusing, and an unproven refusal still reads as "could not prove it holds the key". A call for a tool Firefox doesn't run, or with args that aren't an object, gets an error result and the session goes on (an older host still running after an update shouldn't end sessions). Unknown message types are ignored.
-- **Addresses.** `navigate` and the new tab opened by a clicked link accept only `http:`, `https:` and `about:blank`. Probed in Nightly against the old code: `view-source:` and the add-on's own `moz-extension:` pages opened; `file:`, `data:`, `javascript:` and privileged `about:` pages were refused by Firefox itself.
-- **Uploads.** `file_upload` reads only files inside `<app dir>/uploads` (created by the installer) and absolute folders listed in `<app dir>/upload-folders.json`, both resolved with `realpath` before comparing, so a link or junction can't lead out. The list is read on every call. A bad list fails closed with the expected shape. Uninstall keeps the list, and the upload folder if it holds files.
+  - *Reported upstream* on 2026-12-09 as [GHSA-74hw-9c58-mvvg](https://github.com/llyfn/claude-in-firefox/security/advisories/GHSA-74hw-9c58-mvvg) (private, low severity), together with the `view-source:` finding; the `moz-extension:` finding was added to it the same day.
+- **Message shapes.** `hello` needs a lowercase UUID and at most a 256-character string nonce; a second `hello`, a call before `hello`, a call id that isn't a positive integer, and a malformed frame are refused. Refusals are fixed codes, and the MCP server words them itself, so no text from the pipe's other end reaches Claude. When it refuses a `hello` for a session already in use, the host first proves it holds the key, so the client can trust that refusal; an unproven refusal reads as "could not prove it holds the key". A `hello` refused for its shape gets no proof and reads the same way; the real client never sends one. A call for a tool Firefox doesn't run, or with args that aren't an object, gets an error result and the session goes on (an older host still running after an update shouldn't end sessions). Unknown message types are ignored.
+- **Addresses.** `navigate` and the new tab opened by a clicked link accept only `http:`, `https:` and `about:blank`. Probed in Nightly against the old code: `view-source:` and the add-on's own `moz-extension:` pages opened; `file:`, `data:`, `javascript:` and privileged `about:` pages were refused by Firefox itself. Links clicked in the same tab, and `back`/`forward`, are left to Firefox: in Nightly it refused same-tab links to `view-source:`, `file:`, `about:config` and the add-on's own pages, and an end-to-end test now checks that. `back`/`forward` on a tab you moved into Claude's window was not probed.
+- **Uploads.** `file_upload` reads only files inside `<app dir>/uploads` (created by the installer, private to you on macOS and Linux) and absolute folders listed in `<app dir>/upload-folders.json`, both resolved with `realpath` before comparing, so a symlink or junction can't lead out. Hard links are refused, a filesystem root can't be listed, a missing file and one outside the folders get the same error, a named pipe is refused rather than hanging, and the path is re-checked after the file is opened. The list is read on every call. A bad list fails closed with the expected shape. Uninstall keeps the list, and the upload folder if it holds files.
 - **Tests.** Unit: 300 pass, 9 skipped (Unix-only) on Windows; the unit run now has a 60 s per-test timeout. End-to-end in Nightly: 47 of 47, including two new ones (refused addresses, refused upload). Lint unchanged from the baseline.
+
+### Review and fixes (2026-12-09)
+
+Before Phase 3, phases 0–2 were reviewed twice: once by re-running the evidence, and once by a separate agent given the diff and this plan's claims but not the first review's conclusions. Both found the phases met their "Done when" lines. The fixes that followed:
+
+- **Uploads:** a hard link in the upload folder could name a file outside it (confirmed by both reviews); now refused. Also: a listed filesystem root is refused, the error no longer says whether a path exists, a FIFO can't hang the call, and the path is re-checked after opening.
+- **Tests:**
+  - The protocol-refusal test now checks every message forwarded to Firefox, not just the first.
+  - New tests: the client reconnecting to the real native host; the refused-client cut-off; the MCP server's wording matching the host's refusal codes; links to non-web addresses (new tab and same tab, end to end).
+  - The e2e harness now drives the installed MCP server, with only production dependencies, rather than the clone's. It checks for a running e2e before installing, and uninstalls if start-up fails.
+  - Unit tests remove their temp folders.
+- **Refusal text:** the link refusal no longer quotes page-supplied text, and shows at most 32 characters of a scheme.
+- **Uninstall:** no longer stops halfway when `uploads` is a file.
+- **CI:** installs with `--ignore-scripts`, like everything else.
+- **Docs:** nine statements in this plan and the README corrected; `SECURITY.md` updated for the new files and the planned blocklist.
+- **GitHub:** the fork's description is its own, upstream's `release.yml` is deleted from the fork's `main`, and the advisory has the `moz-extension:` finding.
+
+Left for later, from reading only: a new connection that reuses a just-freed session ID can meet the add-on still tearing the old session down, and a program that claims Claude Code's session ID first locks Claude Code out until it restarts (the mechanism is the same one a committed test shows). Phase 3's approval step reworks both. The version is still 0.4.0, the same as upstream.
 
 ## Phase 3: controls only you can press (medium to large)
 

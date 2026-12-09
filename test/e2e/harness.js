@@ -200,14 +200,32 @@ async function stopWebExt(webExt, graceMs) {
 
 export async function startHarness() {
   if (!FIREFOX) throw new Error("Set FIREFOX_BIN to your Firefox binary (Developer Edition or Nightly).");
-  const { appDir } = await install({ claude: false });
+  // Check before installing: installing swaps out the copy a run that is still going is using. On Windows the pipe
+  // name exists only once a previous install wrote it, and install keeps it.
+  let earlier = null;
+  try {
+    earlier = bridgeAddress();
+  } catch {
+    // Never installed: nothing can be running.
+  }
+  if (earlier && (await isLive(earlier))) throw new Error(`${earlier} is already served: another e2e run is still going.`);
+  const { appDir, installedDir } = await install({ claude: false });
+  const address = bridgeAddress();
   // The test pages folder holds the upload test's sample file.
   const uploadConfig = path.join(appDir, UPLOAD_CONFIG_FILE);
-  fs.writeFileSync(uploadConfig, JSON.stringify({ folders: [path.join(ROOT, "test", "e2e", "pages")] }));
-  const address = bridgeAddress();
-  if (await isLive(address)) throw new Error(`${address} is already served: another e2e run is still going.`);
-  const extensionDir = buildTestExtension();
-  const fixtures = await startFixtures();
+  let extensionDir = null;
+  let fixtures;
+  try {
+    fs.writeFileSync(uploadConfig, JSON.stringify({ folders: [path.join(ROOT, "test", "e2e", "pages")] }));
+    extensionDir = buildTestExtension();
+    fixtures = await startFixtures();
+  } catch (err) {
+    // Don't leave the test bridge installed when start-up fails before Firefox is launched.
+    if (extensionDir) fs.rmSync(extensionDir, { recursive: true, force: true });
+    fs.rmSync(uploadConfig, { force: true });
+    await uninstall({ claude: false }).catch(() => {});
+    throw err;
+  }
   // Without these, downloads land in the user's Downloads folder.
   const downloads = fs.mkdtempSync(path.join(os.tmpdir(), "claude-firefox-e2e-downloads-"));
   // web-ext writes string prefs into the profile without escaping, and Firefox drops a pref with an unknown escape such as "\U".
@@ -245,7 +263,8 @@ export async function startHarness() {
   };
   const connect = async () => {
     const client = new Client({ name: "e2e", version: "0.0.0" });
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(ROOT, "host/src/cli.js"), "mcp", `${IDENTITY_FLAG}${TEST.name}`] }));
+    // The installed copy, with only its production dependencies, is what Claude Code runs.
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(installedDir, "host", "src", "cli.js"), "mcp", `${IDENTITY_FLAG}${TEST.name}`] }));
     clients.push(client);
     return {
       call: (name, args = {}) => client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 }),

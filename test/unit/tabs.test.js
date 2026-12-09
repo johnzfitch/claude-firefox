@@ -136,7 +136,7 @@ test("navigate refuses anything but http, https and about:blank before touching 
   const api = { tabs: { update: async (id, props) => { updated.push(props.url); } }, webNavigation: {} };
   const navigate = (url) => tabTools({ api }).navigate.run({ tab: { id: 1 }, args: { url } });
   const refused = ["file:///C:/Users/me/.ssh/id_rsa", "moz-extension://5f1c/background/background.html", "view-source:https://a.test/", "data:text/html,hi", "javascript:void 0", "about:config", "ftp://a.test/", "  about:addons  "];
-  for (const url of refused) await assert.rejects(navigate(url), /^Error: navigate: (only http and https addresses can be opened, not [a-z-]+:|".*" is not a valid address)$/, url);
+  for (const url of refused) await assert.rejects(navigate(url), /^Error: navigate: (only http and https addresses can be opened, not [a-z-]+:|that is not a valid address)$/, url);
   assert.deepEqual(updated, []);
 });
 

@@ -29,7 +29,7 @@ export const REFUSALS = Object.freeze({
 
 // Returns a refusal code for a message that breaks the connection's protocol, or null. A call with a usable id but an
 // unknown tool or bad args is not a protocol break: callError answers it and the session carries on.
-export function protocolError(msg, client) {
+function protocolError(msg, client) {
   if (msg.type === "hello") {
     if (client.sessionId !== null) return REFUSALS.hello_twice;
     if (typeof msg.sessionId !== "string" || !SESSION_ID.test(msg.sessionId)) return REFUSALS.bad_hello;
@@ -44,7 +44,7 @@ export function protocolError(msg, client) {
   return null;
 }
 
-export function callError(msg) {
+function callError(msg) {
   if (!FIREFOX_TOOLS.has(msg.tool)) return `This bridge does not know the tool ${JSON.stringify(String(msg.tool)).slice(0, 80)}. If the bridge was updated, restart Firefox.`;
   if (!isPlainObject(msg.args)) return `${msg.tool}: arguments must be an object`;
   return null;
