@@ -48,7 +48,7 @@ Environment: Windows 11, Node 24.19.0, npm 11.17.0, Firefox Nightly 164.0a1 (bui
 - **Dependencies:** all 444 lockfile entries come from `registry.npmjs.org` with integrity hashes; none has an install script. Installed with `npm ci --ignore-scripts`.
 - **Unit tests:** 291 tests, 282 pass, 0 fail, 9 skipped. All 9 skips are macOS/Linux-only tests (Unix sockets and file modes).
 - **Lint:** passes, with one warning that `data_collection_permissions` needs Firefox for Android 142. Irrelevant on desktop.
-- **End-to-end on Nightly:** 45 of 45 tests (8 suites) pass in about 20 s. The harness starts its own Nightly with a throwaway profile. Your daily Nightly happened to be closed during this run, so running the tests *alongside* an open Nightly is still unverified; check it in Phase 1.
+- **End-to-end on Nightly:** 45 of 45 tests (8 suites) pass in about 20 s. The harness starts its own Nightly with a throwaway profile. Your daily Nightly happened to be closed during this run. (Running alongside an open Nightly was verified in Phase 1.)
 - **Named pipe permissions:** read from the access list of a live pipe created the way the bridge creates it (not tested by connecting from a second account). Full access for your account, SYSTEM and Administrators; **read-only** for Everyone and anonymous logons. Sending a command needs write access, so other non-admin accounts can't drive the bridge, and a read-only connection receives nothing because the bridge only replies to clients that sent a `hello`. Not verified: whether Node also rejects connections from other machines; those would be read-only anyway.
 - **`npm audit`:** 1 critical (`cross-spawn`) and 2 moderate (`hono`, `@hono/node-server`) in production dependencies, all pulled in by the MCP SDK, plus 1 low (`node-forge`, dev only). Tracing the bridge's imports shows it loads only the SDK, `ajv`, `ajv-formats`, `zod` and `zod-to-json-schema`, so the flagged packages are installed but never run. Update them anyway in Phase 1.
 - **Installer ignores the lockfile, confirmed:** the packed tarball contains no `package-lock.json`, and an install made 14 packages newer than the lock (for example `hono` 4.13.13 → 4.13.24, `express` 5.2.1 → 5.3.0).
@@ -76,6 +76,19 @@ Make tests runnable while your daily browser is open:
 - Add a build step that produces a *test build* of the add-on and bridge with its own add-on ID, host name, registry entry, app folder and pipe name, and have the harness use it. Environment variables alone can't do this: the add-on hard-codes the host name and Windows finds the host through the registry. The shipped code keeps fixed names. *As built:* all names live in `host/src/identity.js` (a `release` and a `test` set). Entry points pick one with an `--identity=` flag that the installer writes into the wrapper and the MCP entry. The harness installs the test bridge, loads a copy of the add-on rewritten with the test ID and host name, and uninstalls the bridge afterwards.
 
 **Done when:** an MCP client opens a tab in Nightly through the fork's bridge and add-on, and `npm test` and e2e pass. (The e2e suite is that MCP client. Driving it from Claude Code itself means registering the MCP server in your Claude Code config, which is Phase 6.)
+
+### Result (done 2026-12-08)
+
+Same environment as Phase 0. Commits on `hardened`: `89b56de` (identity and install), `1daeee6` (docs) and the swap fix that follows them.
+
+- **Unit tests:** pass on Windows. New: `identity.test.js` (add-on and bridge agree; no upstream name left in shipped code), identity switching in `paths.test.js`, and installer tests rewritten for the copy-and-`npm ci` flow.
+- **Installer bug found in review and fixed:** the first version deleted the previous copy before swapping in the new one. With one file locked (Windows refuses to delete a file held open), that left a half-deleted bridge. It now renames the old copy aside and puts it back on failure. The new test fails against the first version and passes against the fix.
+- **Real install on Windows:** `install --no-claude` with the real `npm ci`. All 94 production packages match the lockfile versions; no dev packages were installed.
+- **End-to-end on Nightly:** 45 of 45, run with your daily Nightly open (same process before and after) *and* with the release bridge installed and its pipe live. The release pipe was still live afterwards, and the test bridge removed everything it installed. The release bridge was then uninstalled; Phase 6 installs it for real.
+- **Lockfile:** `npm audit` is clean. The diff was the root rename plus `hono` 4.13.24, `@hono/node-server` 2.1.11, `cross-spawn` 7.1.2 and `node-forge` 1.4.4 (dev); no new packages, no changed dependency lists, no install scripts.
+- **Not yet verified:**
+  - The macOS and Linux parts. The installer's Unix wrapper tests (skipped on Windows) and the harness's self-install have not run on Unix. CI now runs on pushes to `hardened`, so the first CI run checks them.
+  - Registering with Claude Code itself: `claude mcp add` with the trailing `--identity=release` argument. That happens in Phase 6.
 
 ## Phase 2: bridge fixes (medium)
 
@@ -126,7 +139,7 @@ Then:
 
 ## Phase 6: daily use and upkeep (small)
 
-- Install in your daily Nightly by the route chosen in decision 1. Register the MCP server with Claude Code at user scope.
+- Install in your daily Nightly by the route chosen in decision 1. Register the MCP server with Claude Code at user scope, and check Claude Code passes the trailing `--identity=release` argument through (untested so far).
 - Remove any upstream add-on or bridge if you ever installed one.
 - **Taking upstream changes:** fetch, read the diff between the pinned commit and the new one in full, merge, rerun all tests, rebuild. Never `npx …@latest`. Same for dependency bumps: read the lockfile diff, `npm ci --ignore-scripts`.
 - Write a short `SECURITY-NOTES.md` listing what the fork does and does not protect against.

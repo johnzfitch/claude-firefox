@@ -1,6 +1,6 @@
 # Claude Code Bridge (hardened fork)
 
-A fork of [llyfn/claude-in-firefox](https://github.com/llyfn/claude-in-firefox) that you build and install from source, with no automatic updates and tighter limits on what Claude can reach. [PLAN.md](PLAN.md) lists the changes, done and planned. The fork uses its own add-on ID, native host name, app directory and MCP server name (`claude-firefox`), so it never collides with an upstream install.
+A fork of [llyfn/claude-in-firefox](https://github.com/llyfn/claude-in-firefox) that you build and install from source, with no automatic updates. So far it changes only how the bridge is named and installed: it installs exactly the locked dependencies. Tighter limits on what Claude can reach are planned but not built yet; [PLAN.md](PLAN.md) tracks what's done. The fork uses its own add-on ID, native host name, app directory and MCP server name (`claude-firefox`), so it never collides with an upstream install.
 
 Let Claude Code drive your everyday Firefox: open tabs, click, type, read pages, fill forms, take screenshots, and read console and network logs.
 
