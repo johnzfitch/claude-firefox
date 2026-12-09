@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MAX_SITES, SITES_KEY, SITES_PAGE, cleanPolicy, createSitePolicy, createSiteSettings, normalizeSite, siteCovers, webHost } from "../../extension/background/sites.js";
+import { createOwners } from "../../extension/background/owners.js";
 import { createSiteFilter } from "../../extension/background/sitefilter.js";
 import { fakeStorage } from "./helpers/storage.js";
 
@@ -122,9 +123,10 @@ function filterSetup({ sites = ["bank.test"], mode = "block" } = {}) {
   };
   const sessions = { sessionOfTab: async (tab) => (tab.windowId === 10 ? "s" : null) };
   const policy = createSitePolicy(fakeStorage({ [SITES_KEY]: { mode, sites } }));
-  const filter = createSiteFilter({ api, policy, sessions });
+  const owners = createOwners({ api, sessions });
+  const filter = createSiteFilter({ api, policy, owners });
   const load = (tabId, url, type = "main_frame") => filter.onBeforeRequest({ tabId, url, type });
-  return { filter, policy, load, tabs, frames };
+  return { filter, owners, policy, load, tabs, frames };
 }
 
 test("loads of a refused site are cancelled in the session's tabs only, and reported once", async () => {
@@ -142,11 +144,11 @@ test("loads of a refused site are cancelled in the session's tabs only, and repo
 });
 
 test("a tab or popup a session page opened is filtered before the session adopts it", async () => {
-  const { filter, load } = filterSetup();
+  const { owners, load } = filterSetup();
   // Tab 4 names its opener; the popup window's tab 3 doesn't, so the navigation-target event supplies it.
   assert.deepEqual(await load(4, "https://bank.test/"), { cancel: true });
   assert.deepEqual(await load(3, "https://bank.test/"), {});
-  filter.opened(3, 1);
+  owners.opened(3, 1);
   assert.deepEqual(await load(3, "https://bank.test/"), { cancel: true });
 });
 

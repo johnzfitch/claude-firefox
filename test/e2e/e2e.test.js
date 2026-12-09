@@ -357,6 +357,32 @@ describe("console and network", () => {
     await eventually(async () => assert.match(textOf(await h.call("read_console_messages", { tabId, pattern: "button warn" })), /\[WARN\] .*button warn \{"n":1\}/));
   });
 
+  test("a tab moved into the session brings none of the console output or requests from before", async () => {
+    const { windowId } = JSON.parse(textOf(await h.call("tabs_context", {})).split("\n")[0]);
+    const { context: outside } = await h.bidi.send("browsingContext.create", { type: "window" });
+    const { context: addon } = await h.bidi.send("browsingContext.create", { type: "window" });
+    try {
+      await h.bidi.send("browsingContext.navigate", { context: outside, url: `${h.fixtures.a}/console.html?outside`, wait: "complete" });
+      const [x, y] = await h.bidi.centerOf(outside, await h.bidi.locate(outside, "button"));
+      await h.bidi.click(outside, x, y);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      // Moved the way the user would drag it, by the add-on's own page, which can.
+      await h.bidi.send("browsingContext.navigate", { context: addon, url: h.bidi.addonPage(PANEL_PAGE), wait: "complete" });
+      const moved = await h.bidi.send("script.evaluate", {
+        expression: `browser.tabs.query({}).then(async (tabs) => { const tab = tabs.find((t) => t.url.includes("console.html?outside")); await browser.tabs.move(tab.id, { windowId: ${windowId}, index: -1 }); return tab.id; })`,
+        target: { context: addon },
+        awaitPromise: true,
+      });
+      const tabId = moved.result.value;
+      // A "Tabs changed" note follows on its own line.
+      assert.match(textOf(await h.call("read_console_messages", { tabId })), /^No console messages found\.$/m);
+      assert.match(textOf(await h.call("read_network_requests", { tabId })), /^No network requests found\.$/m);
+      await h.call("tabs_close", { tabId });
+    } finally {
+      for (const context of [outside, addon]) await h.bidi.send("browsingContext.close", { context }).catch(() => {});
+    }
+  });
+
   test("clear empties the console buffer", async () => {
     const tabId = await openTab("/console.html");
     await eventually(async () => assert.match(textOf(await h.call("read_console_messages", { tabId })), /page loaded/));
@@ -777,7 +803,8 @@ describe("site list", () => {
     })()`);
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.deepEqual(await stored(), { mode: "block", sites: [] });
-    assert.equal(await h.bidi.evaluate(settings, `document.querySelector('input[value="block"]').checked`), true);
+    // The page redraws the radios from the stored list after a scripted click.
+    await eventually(async () => assert.equal(await h.bidi.evaluate(settings, `document.querySelector('input[value="block"]').checked`), true));
     // The user's own typing and Enter add a site.
     await h.bidi.evaluate(settings, `(() => { document.getElementById("site").value = ""; return true; })()`);
     const [ix, iy] = await h.bidi.centerOf(settings, await h.bidi.locate(settings, "#site"));

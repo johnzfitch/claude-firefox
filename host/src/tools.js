@@ -101,7 +101,7 @@ export const TOOLS = [
   },
   {
     name: "read_console_messages",
-    description: "Read console output (log/info/warn/error/debug, uncaught errors, unhandled rejections) captured from the tab since its current origin loaded. Provide a pattern to keep the output focused.",
+    description: "Read console output (log/info/warn/error/debug, uncaught errors, unhandled rejections) captured from the tab since its current origin loaded, while the tab was in this session (a tab moved in brings nothing from before). Provide a pattern to keep the output focused.",
     inputSchema: {
       type: "object",
       properties: {
@@ -116,7 +116,7 @@ export const TOOLS = [
   },
   {
     name: "read_network_requests",
-    description: "List HTTP requests made by the tab since its current origin loaded (method, URL, status). The buffer resets when the tab navigates to a different origin.",
+    description: "List HTTP requests made by the tab since its current origin loaded, while the tab was in this session (method, URL, status). The buffer resets when the tab navigates to a different origin.",
     inputSchema: {
       type: "object",
       properties: {

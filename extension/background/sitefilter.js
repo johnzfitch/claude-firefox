@@ -1,22 +1,10 @@
 const MAX_NOTES = 10;
 
-// Cancels page and frame loads to refused sites in tabs that belong to a Claude session, before the request is sent.
-// A tab counts as the session's when the session owns it or the tab that opened it, since a tab or popup a session page
-// opens is only adopted after its first request starts.
-export function createSiteFilter({ api, policy, sessions }) {
+// Cancels page and frame loads to refused sites in tabs that belong to a Claude session (owners.js), before the request
+// is sent.
+export function createSiteFilter({ api, policy, owners }) {
   const notes = new Map();
-  // Tabs that a page opened, and the tab that opened each. Firefox gives a popup window's tab no openerTabId,
-  // but reports where it came from before its first request.
-  const sources = new Map();
-
-  async function sessionOf(tabId) {
-    const tab = await api.tabs.get(tabId);
-    const own = await sessions.sessionOfTab(tab);
-    const openerId = tab.openerTabId ?? sources.get(tabId);
-    if (own || openerId == null) return own;
-    const opener = await api.tabs.get(openerId).catch(() => null);
-    return opener ? sessions.sessionOfTab(opener) : null;
-  }
+  const sessionOf = (tabId) => owners.sessionOf(tabId);
 
   function note(sessionId, text) {
     const list = notes.get(sessionId) ?? [];
@@ -40,19 +28,14 @@ export function createSiteFilter({ api, policy, sessions }) {
     // Loads that aren't in a tab, and every load while nothing can be refused, cost nothing.
     if (details.tabId < 0 || policy.open) return {};
     // A listener that fails would let the request through, so a failure cancels it, but only in a session's tab.
-    return judge(details).catch(() => sessionOf(details.tabId).then((own) => (own ? { cancel: true } : {}), () => ({})));
+    return judge(details).catch(() => sessionOf(details.tabId).then((own) => (own ? { cancel: true } : {})));
   }
 
   return {
     install() {
       api.webRequest.onBeforeRequest.addListener(onBeforeRequest, { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame", "object"] }, ["blocking"]);
-      api.tabs.onRemoved.addListener((tabId) => sources.delete(tabId));
     },
     onBeforeRequest,
-    // From webNavigation.onCreatedNavigationTarget.
-    opened(tabId, sourceTabId) {
-      sources.set(tabId, sourceTabId);
-    },
     // The session's blocked loads since the last call, as lines for Claude.
     take(sessionId) {
       const list = notes.get(sessionId) ?? [];

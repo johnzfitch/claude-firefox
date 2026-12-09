@@ -86,16 +86,29 @@ export function createLogStore({ maxConsole = 10_000, maxNetwork = 1_000 } = {})
   };
 }
 
-export function installLogListeners(api, store) {
+// Records only the tabs of Claude's sessions (owners.js). A tab that joins a session brings nothing from before, and a tab
+// that leaves one has its logs dropped at its next event. Each tab's events wait for its owner in the order they came.
+export function installLogListeners(api, store, owners) {
+  const queues = new Map();
+  const forTab = (tabId, apply) => {
+    if (tabId < 0) return;
+    const next = (queues.get(tabId) ?? Promise.resolve())
+      .then(() => owners.sessionOf(tabId))
+      .then((owner) => (owner ? apply() : store.removeTab(tabId)))
+      .catch(() => {});
+    queues.set(tabId, next);
+    next.then(() => { if (queues.get(tabId) === next) queues.delete(tabId); });
+  };
   const filter = { urls: ["<all_urls>"] };
-  api.webRequest.onBeforeRequest.addListener((d) => { if (d.tabId >= 0) store.requestStarted(d.tabId, d); }, filter);
-  api.webRequest.onCompleted.addListener((d) => { if (d.tabId >= 0) store.requestFinished(d.tabId, d.requestId, String(d.statusCode)); }, filter);
-  api.webRequest.onErrorOccurred.addListener((d) => { if (d.tabId >= 0) store.requestFinished(d.tabId, d.requestId, `failed (${d.error})`); }, filter);
+  api.webRequest.onBeforeRequest.addListener((d) => forTab(d.tabId, () => store.requestStarted(d.tabId, d)), filter);
+  api.webRequest.onCompleted.addListener((d) => forTab(d.tabId, () => store.requestFinished(d.tabId, d.requestId, String(d.statusCode))), filter);
+  api.webRequest.onErrorOccurred.addListener((d) => forTab(d.tabId, () => store.requestFinished(d.tabId, d.requestId, `failed (${d.error})`)), filter);
   // When a navigation switches process, Firefox can report the commit of a new tab's about:blank load after the page the tab
   // navigated to has committed and logged, so about:blank never resets the console buffer.
-  api.webNavigation.onCommitted.addListener((d) => { if (d.frameId === 0 && d.url !== "about:blank") store.committed(d.tabId, d.url); });
+  api.webNavigation.onCommitted.addListener((d) => { if (d.frameId === 0 && d.url !== "about:blank") forTab(d.tabId, () => store.committed(d.tabId, d.url)); });
   api.tabs.onRemoved.addListener((tabId) => store.removeTab(tabId));
+  api.tabs.onDetached.addListener((tabId) => store.removeTab(tabId));
   api.runtime.onMessage.addListener((msg, sender) => {
-    if (msg?.type === "console" && sender.tab) store.addConsole(sender.tab.id, msg.entries);
+    if (msg?.type === "console" && sender.tab) forTab(sender.tab.id, () => store.addConsole(sender.tab.id, msg.entries));
   });
 }

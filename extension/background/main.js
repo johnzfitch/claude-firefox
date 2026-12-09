@@ -9,6 +9,7 @@ import { createLogStore, installLogListeners } from "./logs.js";
 import { connectNative } from "./native.js";
 import { createPresence } from "./presence.js";
 import { HOST_NAME } from "./identity.js";
+import { createOwners } from "./owners.js";
 import { createPanel } from "./panel.js";
 import { createSessions } from "./sessions.js";
 import { createSiteFilter } from "./sitefilter.js";
@@ -27,7 +28,7 @@ const grouped = api.runtime.getBrowserInfo().then((info) => info.zen != null, ()
 const sites = createSitePolicy(api.storage.local);
 // A tab on a site Claude may not use shows Claude its address but not its title.
 const titleOf = (tab) => (sites.refusal(tab.url) ? REFUSED_TITLE : tab.title);
-const sessions = createSessions(api, { grouped, titleOf, onLoaded: (sessionId) => { presence.refreshSession(sessionId).catch(() => {}); } });
+const sessions = createSessions(api, { grouped, titleOf, onWindowsChanged: () => owners.reset(), onLoaded: (sessionId) => { presence.refreshSession(sessionId).catch(() => {}); } });
 const activity = createActivity({ api, content });
 const capture = createCapture({ api, content });
 const stops = createStops(api.storage.local);
@@ -35,7 +36,9 @@ const presence = createPresence({ api, content, sessions, stops });
 const control = createControl({ sessions, stops, onChange: (sessionId) => presence.refreshSession(sessionId), onClosed: (tabs) => presence.refreshTabs(tabs) });
 const approval = createApproval({ api });
 const siteSettings = createSiteSettings({ api, policy: sites });
-const siteFilter = createSiteFilter({ api, policy: sites, sessions });
+const owners = createOwners({ api, sessions });
+owners.install();
+const siteFilter = createSiteFilter({ api, policy: sites, owners });
 siteFilter.install();
 const panel = createPanel({ api, approval, control });
 api.commands.onCommand.addListener((command) => {
@@ -43,7 +46,7 @@ api.commands.onCommand.addListener((command) => {
 });
 const store = createLogStore();
 const dialogs = createDialogLog();
-installLogListeners(api, store);
+installLogListeners(api, store, owners);
 presence.install();
 
 api.tabs.onCreated.addListener((tab) => {
@@ -51,7 +54,7 @@ api.tabs.onCreated.addListener((tab) => {
 });
 // Firefox gives a tab it opens as a popup window no openerTabId; this event names the page that opened it.
 api.webNavigation.onCreatedNavigationTarget.addListener(({ tabId, sourceTabId }) => {
-  siteFilter.opened(tabId, sourceTabId);
+  owners.opened(tabId, sourceTabId);
   api.tabs.get(tabId).then((tab) => (tab.openerTabId == null ? sessions.adoptOpened(tab, sourceTabId) : undefined)).catch(() => {});
 });
 api.tabs.onRemoved.addListener((tabId) => dialogs.removeTab(tabId));

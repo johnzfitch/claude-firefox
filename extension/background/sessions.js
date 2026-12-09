@@ -6,8 +6,8 @@ export const NO_SESSION_MESSAGE = "This session has no window yet. Call tabs_con
 export const NEEDS_GROUPS_MESSAGE = "Claude sessions in this browser need tab groups. Set browser.tabs.groups.enabled to true in about:config.";
 
 // A grouped session lives in a tab group of the user's window and owns only the tabs in that group, plus its popup windows.
-// titleOf gives the title Claude is shown for a tab.
-export function createSessions(api, { onLoaded = () => {}, grouped = false, titleOf = (tab) => tab.title } = {}) {
+// titleOf gives the title Claude is shown for a tab. onWindowsChanged runs whenever a session gains or loses a window.
+export function createSessions(api, { onLoaded = () => {}, grouped = false, titleOf = (tab) => tab.title, onWindowsChanged = () => {} } = {}) {
   const records = new Map();
   const creating = new Map();
   const recovering = new Map();
@@ -28,6 +28,7 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
   function register(rec) {
     rec.color ??= COLORS[nextColor++ % COLORS.length];
     records.set(rec.id, rec);
+    onWindowsChanged();
   }
 
   async function applyLabel(rec) {
@@ -106,6 +107,7 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
     }
     if (await api.windows.get(rec.main).then(() => true, () => false)) return rec;
     records.delete(sessionId);
+    onWindowsChanged();
     return null;
   }
 
@@ -211,6 +213,7 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
       }
       if ((await api.tabs.query({ windowId: tab.windowId })).length !== 1) return;
       rec.windows.add(tab.windowId);
+      onWindowsChanged();
       await persist(rec, tab.windowId).catch(() => {});
     },
 
@@ -269,6 +272,7 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
           for (const id of rec.windows) if (id !== windowId) popups.push(id);
         } else rec.windows.delete(windowId);
       }
+      onWindowsChanged();
       for (const id of popups) api.sessions.removeWindowValue(id, KEY).catch(() => {});
       const lists = await Promise.all(popups.map((id) => api.tabs.query({ windowId: id }).catch(() => [])));
       return lists.flat();
@@ -281,6 +285,7 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
       const tabs = await tabsOf(rec).catch(() => []);
       for (const windowId of rec.windows) await api.sessions.removeWindowValue(windowId, keyOf(rec, windowId)).catch(() => {});
       records.delete(sessionId);
+      onWindowsChanged();
       if (rec.grouped) {
         const inGroup = tabs.filter((t) => t.windowId === rec.main).map((t) => t.id);
         if (inGroup.length) await groupCall(() => api.tabs.ungroup(inGroup)).catch(() => {});

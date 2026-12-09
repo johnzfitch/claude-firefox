@@ -43,38 +43,71 @@ test("network requests are listed with status and reset on a new top-level origi
   assert.equal(store.readNetwork(1), "Found 1 request(s):\n\n1. url: https://b.test/\n   method: GET\n   statusCode: pending");
 });
 
+// Tab 1 belongs to a session; tab 2 doesn't, until it is moved in.
 function listenedStore() {
   const listeners = {};
   const event = (name) => ({ addListener: (listener) => { listeners[name] = listener; } });
   const api = {
     webRequest: { onBeforeRequest: event("request"), onCompleted: event("requestDone"), onErrorOccurred: event("requestFailed") },
     webNavigation: { onCommitted: event("committed") },
-    tabs: { onRemoved: event("removed") },
+    tabs: { onRemoved: event("removed"), onDetached: event("detached") },
     runtime: { onMessage: event("message") },
   };
+  const owned = new Set([1]);
+  const owners = { sessionOf: async (tabId) => (owned.has(tabId) ? "s" : null) };
   const store = createLogStore();
-  installLogListeners(api, store);
+  installLogListeners(api, store, owners);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   return {
     store,
-    commit: (url) => listeners.committed({ tabId: 1, frameId: 0, url }),
-    log: (text) => listeners.message({ type: "console", entries: [message("log", text)] }, { tab: { id: 1 }, frameId: 0 }),
+    owned,
+    settle,
+    commit: async (url, tabId = 1) => { listeners.committed({ tabId, frameId: 0, url }); await settle(); },
+    log: async (text, tabId = 1) => { listeners.message({ type: "console", entries: [message("log", text)] }, { tab: { id: tabId }, frameId: 0 }); await settle(); },
+    request: (tabId, requestId, url) => listeners.request({ tabId, requestId, url, method: "GET", type: "xmlhttprequest" }),
+    done: (tabId, requestId) => listeners.requestDone({ tabId, requestId, statusCode: 200 }),
+    detach: (tabId) => listeners.detached(tabId),
   };
 }
 
-test("a new tab's about:blank commit reported after the page it navigated to has logged keeps that page's messages", () => {
+test("a new tab's about:blank commit reported after the page it navigated to has logged keeps that page's messages", async () => {
   const { store, commit, log } = listenedStore();
-  commit("http://127.0.0.1:8000/console.html");
-  log("page loaded 42");
-  commit("about:blank");
+  await commit("http://127.0.0.1:8000/console.html");
+  await log("page loaded 42");
+  await commit("about:blank");
   assert.match(store.readConsole(1), /page loaded 42/);
 });
 
-test("a top-level commit of another origin still starts a fresh console buffer", () => {
+test("a top-level commit of another origin still starts a fresh console buffer", async () => {
   const { store, commit, log } = listenedStore();
-  commit("https://a.test/");
-  log("first page");
-  commit("https://b.test/");
+  await commit("https://a.test/");
+  await log("first page");
+  await commit("https://b.test/");
   assert.match(store.readConsole(1), /^No console messages found\.$/);
+});
+
+test("only a session's tabs are logged, so a tab moved in brings nothing from before, and one moved out keeps nothing", async () => {
+  const { store, owned, settle, commit, log, request, done, detach } = listenedStore();
+  await commit("https://mine.test/", 2);
+  await log("before the move", 2);
+  request(2, "r1", "https://mine.test/api");
+  await settle();
+  owned.add(2);
+  assert.match(store.readConsole(2), /^No console messages found\.$/);
+  assert.match(store.readNetwork(2), /^No network requests found\.$/);
+  await log("after the move", 2);
+  assert.match(store.readConsole(2), /after the move/);
+  detach(2);
+  owned.delete(2);
+  assert.match(store.readConsole(2), /^No console messages found\.$/);
+});
+
+test("a request's start and finish are applied in order while the owner is looked up", async () => {
+  const { store, settle, request, done } = listenedStore();
+  request(1, "r1", "https://a.test/x");
+  done(1, "r1");
+  await settle();
+  assert.match(store.readNetwork(1), /statusCode: 200/);
 });
 
 const stackTrace = ["TypeError: cart is undefined (https://shop.test/static/js/main.3f2a1b9c.js:3:7)", ...Array.from({ length: 10 }, (_, i) => `    dispatchDiscreteEvent${i}@https://cdn.shop.test/static/js/vendors-node_modules_react-dom_cjs_react-dom_development_js.3f2a1b9c.chunk.js:${i + 1}:${10_000 + i}`)].join("\n");
