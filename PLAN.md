@@ -117,7 +117,7 @@ All four rows are done. Each has at least one test that fails against the code b
 
 ### Review and fixes (2026-12-09)
 
-Before Phase 3, phases 0–2 were reviewed twice: once by re-running the evidence, and once by a separate agent given the diff and this plan's claims but not the first review's conclusions. Both found the phases met their "Done when" lines. The fixes that followed:
+Before Phase 3, phases 0–2 were reviewed twice: once by re-running the evidence, and once by a separate agent given the diff and this plan's claims but not the first review's conclusions. The first found the phases met their "Done when" lines; the second found no high-severity break of the three limits. The fixes that followed:
 
 - **Uploads:** a hard link in the upload folder could name a file outside it (confirmed by both reviews); now refused. Also: a listed filesystem root is refused, the error no longer says whether a path exists, a FIFO can't hang the call, and the path is re-checked after opening.
 - **Tests:**
@@ -126,7 +126,7 @@ Before Phase 3, phases 0–2 were reviewed twice: once by re-running the evidenc
   - The e2e harness now drives the installed MCP server, with only production dependencies, rather than the clone's. It checks for a running e2e before installing, and uninstalls if start-up fails.
   - Unit tests remove their temp folders.
 - **Refusal text:** the link refusal no longer quotes page-supplied text, and shows at most 32 characters of a scheme.
-- **Uninstall:** no longer stops halfway when `uploads` is a file.
+- **Uninstall:** no longer stops halfway when `uploads` is a file (with a test that fails on the earlier code). The upload folder's private mode on macOS and Linux has a test too.
 - **CI:** installs with `--ignore-scripts`, like everything else.
 - **Docs:** nine statements in this plan and the README corrected; `SECURITY.md` updated for the new files and the planned blocklist.
 - **GitHub:** the fork's description is its own, upstream's `release.yml` is deleted from the fork's `main`, and the advisory has the `moz-extension:` finding.

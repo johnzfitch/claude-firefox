@@ -117,6 +117,8 @@ export async function install({ homeDir = os.homedir(), platform = process.platf
   const identityArg = `${IDENTITY_FLAG}${IDENTITY.name}`;
   // Files put here for upload are private to you on macOS and Linux (Windows profile folders already are).
   const uploads = path.join(appDir, UPLOAD_SUBDIR);
+  // Made separately: a recursive mkdir would give the app folder and its parents the upload folder's mode too.
+  fs.mkdirSync(appDir, { recursive: true });
   fs.mkdirSync(uploads, { recursive: true, mode: 0o700 });
   if (platform !== "win32") fs.chmodSync(uploads, 0o700);
   const installedDir = await installCopy({ appDir, packageRoot, run, env, platform });

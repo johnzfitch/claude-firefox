@@ -343,6 +343,25 @@ test("uninstall on Windows deletes the registry key, and --no-claude skips Claud
   assert.deepEqual(removed, ["registry key HKCU\\Software\\Mozilla\\NativeMessagingHosts\\johnzfitch_claude_firefox", path.join(local, "claude-firefox")]);
 });
 
+test("on macOS and Linux the upload folder is private and the app folder keeps its usual mode", { skip: process.platform === "win32" && "Windows has no Unix file modes" }, async () => {
+  const home = tmp();
+  const { appDir } = await install({ homeDir: home, platform: "linux", env: { PATH: "", npm_execpath: "/n/npm-cli.js" }, nodePath: "/usr/bin/node", packageRoot: REPO, run: fakeRun().run, claude: false });
+  assert.equal(fs.statSync(path.join(appDir, "uploads")).mode & 0o777, 0o700);
+  assert.equal(fs.statSync(appDir).mode & 0o777, 0o777 & ~process.umask());
+});
+
+test("uninstall removes an uploads entry that is a file, and finishes", async () => {
+  const home = tmp();
+  const options = { homeDir: home, platform: "linux", env: { PATH: "", npm_execpath: "/n/npm-cli.js" }, nodePath: "/usr/bin/node", packageRoot: REPO, claude: false };
+  const { appDir } = await install({ ...options, run: fakeRun().run });
+  const uploads = path.join(appDir, "uploads");
+  fs.rmSync(uploads, { recursive: true });
+  fs.writeFileSync(uploads, "a file where the folder should be");
+  const result = await uninstall({ ...options, run: fakeRun().run });
+  assert.deepEqual([result.failed, result.kept], [[], []]);
+  assert.equal(fs.existsSync(appDir), false);
+});
+
 test("uninstall reports when there is nothing to remove", async () => {
   const { removed } = await uninstall({ homeDir: tmp(), platform: "linux", env: { PATH: binDir("claude") }, run: fakeRun({ failing: ["mcp remove"] }).run });
   assert.deepEqual(removed, []);
