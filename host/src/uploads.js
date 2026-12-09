@@ -48,7 +48,7 @@ export async function openUpload(requested, folders) {
   const roots = [];
   for (const folder of folders) roots.push(await fsp.realpath(folder).catch(() => null));
   if (!roots.some((root) => root && inside(root, real))) {
-    throw new Error(`file_upload: ${requested} is outside the folders files can be uploaded from (${folders.join(", ")}). Copy it into one of them, or ask the user to add its folder to ${UPLOAD_CONFIG_FILE}.`);
+    throw new Error(`file_upload: ${requested} is outside the folders files can be uploaded from (${folders.join(", ")}). Ask the user to put the file in one of them, or to add its folder to ${UPLOAD_CONFIG_FILE} themselves.`);
   }
   const handle = await fsp.open(real, "r");
   try {

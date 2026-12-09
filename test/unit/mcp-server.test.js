@@ -108,7 +108,7 @@ test("file_upload reads only files inside the allowed folders", async () => {
     path.join(sibling, "x.txt"),
     path.join(allowed, "missing.txt"),
   ];
-  for (const file of refused) await assert.rejects(uploadIn(bridge, [allowed], [file]), /^Error: file_upload: (.* is outside the folders files can be uploaded from \(.*\)\. Copy it into one of them, or ask the user to add its folder to upload-folders\.json\.|cannot open .* \(ENOENT\))$/, file);
+  for (const file of refused) await assert.rejects(uploadIn(bridge, [allowed], [file]), /^Error: file_upload: (.* is outside the folders files can be uploaded from \(.*\)\. Ask the user to put the file in one of them, or to add its folder to upload-folders\.json themselves\.|cannot open .* \(ENOENT\))$/, file);
   await assert.rejects(uploadIn(bridge, [allowed], [path.join(allowed, "nested", "ok.txt"), path.join(outside, "id_rsa")]), /is outside the folders/);
   assert.deepEqual(bridge.calls, []);
   await uploadIn(bridge, [path.join(base, "does-not-exist"), allowed], [path.join(allowed, "nested", "ok.txt")]);
