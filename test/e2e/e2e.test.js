@@ -388,6 +388,15 @@ describe("console and network", () => {
     }
   });
 
+  test("console output from a cross-origin frame's first script is kept", async () => {
+    const tabId = await openTab(`/frame-early.html?b=${encodeURIComponent(h.fixtures.b)}`);
+    try {
+      await eventually(async () => assert.match(textOf(await h.call("read_console_messages", { tabId })), /first script ran/));
+    } finally {
+      await h.call("tabs_close", { tabId });
+    }
+  });
+
   test("clear empties the console buffer", async () => {
     const tabId = await openTab("/console.html");
     await eventually(async () => assert.match(textOf(await h.call("read_console_messages", { tabId })), /page loaded/));

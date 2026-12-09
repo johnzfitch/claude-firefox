@@ -1,0 +1,4 @@
+<!doctype html><title>Frame early</title>
+<h1>Holds a cross-origin frame</h1>
+<iframe id="early" title="Early frame"></iframe>
+<script>document.getElementById("early").src = new URLSearchParams(location.search).get("b") + "/early.html?inframe";</script>
