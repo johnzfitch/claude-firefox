@@ -164,7 +164,7 @@ export async function install({ homeDir = os.homedir(), platform = process.platf
     }
   }
 
-  return { appDir, installedDir, manifestPath, wrapperPath, claudeStatus, claudeError, claudeCommand, warnings, mcpConfig: { mcpServers: { [mcpName]: { command: nodePath, args: mcpArgs.slice(1) } } } };
+  return { appDir, installedDir, manifestPath, wrapperPath, claudeStatus, claudeError, claudeCommand, warnings };
 }
 
 export async function uninstall({ homeDir = os.homedir(), platform = process.platform, env = process.env, run = runCommand, claude = true } = {}) {

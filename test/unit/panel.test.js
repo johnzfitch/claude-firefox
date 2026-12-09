@@ -14,8 +14,8 @@ function setup() {
   const approval = { known: () => [[A, "allowed"], [B, "waiting"], [C, "denied"]] };
   const control = {
     isStopped: (id) => stopped.has(id),
-    stop: async (id) => { log.push(`stop ${id}`); stopped.add(id); },
-    resume: async (id) => { log.push(`resume ${id}`); stopped.delete(id); },
+    stop: async (id, options) => { log.push(`stop ${id} labels=${options?.labels}`); stopped.add(id); },
+    resume: async (id, options) => { log.push(`resume ${id} labels=${options?.labels}`); stopped.delete(id); },
   };
   return { panel: createPanel({ api, approval, control }), log };
 }
@@ -24,7 +24,8 @@ const panelSender = { id: "addon@test", url: `${ORIGIN}${PANEL_PAGE}` };
 test("Stop all stops the running and the waiting sessions", async () => {
   const { panel, log } = setup();
   const state = await panel.handle({ type: "panel.stopAll" }, panelSender);
-  assert.deepEqual(log.sort(), [`stop ${A}`, `stop ${B}`]);
+  // The waiting session's windows are left alone.
+  assert.deepEqual(log.sort(), [`stop ${A} labels=true`, `stop ${B} labels=false`]);
   assert.deepEqual(state.sessions.map((s) => [s.tag, s.decision, s.stopped]), [["Claude · a1b2", "allowed", true], ["Claude · b1b2", "waiting", true], ["Claude · c1b2", "denied", false]]);
 });
 
@@ -34,7 +35,9 @@ test("the panel stops and resumes one session, and only sessions of the current 
   await panel.handle({ type: "panel.resume", sessionId: A }, panelSender);
   assert.equal(await panel.handle({ type: "panel.stop", sessionId: "not-a-session" }, panelSender).then((s) => s.sessions.length), 3);
   assert.equal(await panel.handle({ type: "panel.other" }, panelSender), null);
-  assert.deepEqual(log, [`stop ${A}`, `resume ${A}`]);
+  await panel.handle({ type: "panel.stop", sessionId: B }, panelSender);
+  await panel.handle({ type: "panel.resume", sessionId: B }, panelSender);
+  assert.deepEqual(log, [`stop ${A} labels=true`, `resume ${A} labels=true`, `stop ${B} labels=false`, `resume ${B} labels=false`]);
 });
 
 test("only the panel page itself can use the panel's messages", async () => {

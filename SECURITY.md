@@ -22,6 +22,7 @@ These are known and documented, and are not treated as vulnerabilities:
 
 - **Prompt injection.** A web page can contain text written to steer Claude. See [Safety](README.md#safety) in the README.
 - **Session approval can't identify the program.** Any program on your computer can connect to the bridge and ask for a session; the approval window shows only the session's name. Allowing a session you didn't just start is the risk.
+- **Prompts can repeat.** At most three sessions wait at once, but a program can reconnect with a new session ID after each Deny and ask again. Deny every prompt you didn't expect.
 - **Claude Code only is a name check.** Any program can name itself Claude Code to the MCP server.
 - **No domain blocking yet.** Once a session is allowed, the add-on blocks no sites and asks for no per-site permission; Claude Code's own permission settings are the only gate. A blocklist you edit on the settings page is planned (Phase 4 in [PLAN.md](PLAN.md)).
 - **The installer runs with the clone's `node_modules/.bin` first on PATH.** `npm run install-host` puts it there, so a locked dev dependency that provided a `node`, `npm` or `claude` command would run instead of yours. None does today; `package-lock.json` changes are reviewed for this. The installer also skips `node_modules` folders when it looks for the `node` to record and the `claude` to run.

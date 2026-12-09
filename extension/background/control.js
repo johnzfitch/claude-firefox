@@ -58,18 +58,19 @@ export function createControl({ sessions, stops, onChange = async () => {}, onCl
 
     isStopped: (sessionId) => stops.has(sessionId),
 
-    async stop(sessionId) {
+    // labels: false leaves the session's windows alone, for a session not yet allowed, whose windows must not be loaded.
+    async stop(sessionId, { labels = true } = {}) {
       const saved = stops.add(sessionId);
       controllers.get(sessionId)?.abort();
       controllers.delete(sessionId);
-      await sessions.setStopped(sessionId, true).catch(() => {});
+      if (labels) await sessions.setStopped(sessionId, true).catch(() => {});
       await saved;
       await onChange(sessionId);
     },
 
-    async resume(sessionId) {
+    async resume(sessionId, { labels = true } = {}) {
       const saved = stops.delete(sessionId);
-      await sessions.setStopped(sessionId, false).catch(() => {});
+      if (labels) await sessions.setStopped(sessionId, false).catch(() => {});
       await saved;
       await onChange(sessionId);
     },

@@ -37,7 +37,7 @@ test("--version prints the package version and unknown commands print the usage 
 });
 
 test("the install summary says what happened with Claude Code, and that other clients are refused", () => {
-  const base = { appDir: "/app", manifestPath: "/m.json", warnings: [], claudeCommand: 'claude mcp add --scope user claude-firefox -- "/node" "/app/cli.js" mcp --identity=release', mcpConfig: { mcpServers: { "claude-firefox": { command: "/node", args: ["/app/cli.js", "mcp", "--identity=release"] } } } };
+  const base = { appDir: "/app", manifestPath: "/m.json", warnings: [], claudeCommand: 'claude mcp add --scope user claude-firefox -- "/node" "/app/cli.js" mcp --identity=release' };
   const registered = formatInstall({ ...base, claudeStatus: "registered" });
   assert.match(registered, /^Installed Claude Code Bridge \(hardened fork\) \d+\.\d+\.\d+\n/);
   assert.match(registered, /App directory: {5}\/app\n/);
@@ -53,12 +53,12 @@ test("the install summary says what happened with Claude Code, and that other cl
 });
 
 test("the install summary reports a failed Claude Code registration with the command to run", () => {
-  const out = formatInstall({ appDir: "/app", manifestPath: "/m.json", warnings: [], claudeStatus: "failed", claudeError: "exit 1", claudeCommand: "claude mcp add x", mcpConfig: {} });
+  const out = formatInstall({ appDir: "/app", manifestPath: "/m.json", warnings: [], claudeStatus: "failed", claudeError: "exit 1", claudeCommand: "claude mcp add x" });
   assert.match(out, /Claude Code: registering the "claude-firefox" MCP server failed \(exit 1\)\. Register it with:\n {2}claude mcp add x/);
 });
 
 test("the install summary prints warnings right after the paths", () => {
-  const out = formatInstall({ appDir: "/app", manifestPath: "/m.json", warnings: ["one", "two"], claudeStatus: "registered", claudeCommand: "c", mcpConfig: {} });
+  const out = formatInstall({ appDir: "/app", manifestPath: "/m.json", warnings: ["one", "two"], claudeStatus: "registered", claudeCommand: "c" });
   assert.match(out, /Native messaging: {2}\/m\.json\n {2}Upload folder: [^\n]*\nWarning: one\nWarning: two\n\nClaude Code:/);
 });
 

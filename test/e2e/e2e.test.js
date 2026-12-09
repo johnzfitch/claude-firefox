@@ -583,7 +583,28 @@ describe("session approval", () => {
     }
   });
 
-  test("an allowed session works, and its approval ends with its connection", async () => {
+  test("a scripted click on Allow, even once it is enabled, doesn't allow the session", async () => {
+    const other = await h.connect({ approve: false });
+    try {
+      assert.ok(textOf(await other.call("tabs_context", {})).includes(WAITING_MESSAGE));
+      let context = null;
+      await eventually(async () => {
+        context = (await h.bidi.send("browsingContext.getTree", { maxDepth: 0 })).contexts.find((c) => c.url.includes(APPROVAL_PAGE))?.context;
+        assert.ok(context);
+        assert.equal(await h.bidi.evaluate(context, `document.getElementById("allow").disabled`), false);
+      });
+      await h.bidi.evaluate(context, `(() => { const allow = document.getElementById("allow"); allow.click(); allow.dispatchEvent(new MouseEvent("click", { bubbles: true })); return true; })()`);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal(await promptOpen(), true);
+      assert.ok(textOf(await other.call("tabs_context", {})).includes(WAITING_MESSAGE));
+      await h.bidi.answerApproval(true);
+      assert.equal((await other.call("tabs_context", { createIfEmpty: true })).isError, false);
+    } finally {
+      await other.close();
+    }
+  });
+
+  test("an allowed session's calls go through, and its prompt closes", async () => {
     const other = await h.connect();
     const opened = await other.call("tabs_context", { createIfEmpty: true });
     assert.equal(opened.isError, false, textOf(opened));
@@ -621,6 +642,13 @@ describe("toolbar panel", () => {
       await other.call("navigate", { tabId, url: `${h.fixtures.a}/basic.html?panel-stop` });
       const sessionTab = await h.bidi.contextOf("basic.html?panel-stop");
       await eventually(async () => assert.equal(await h.bidi.evaluate(panel, `document.querySelectorAll("li").length >= 2`), true));
+      // Firefox accepted the Stop shortcut. Pressing it can't be automated: BiDi key presses don't reach Firefox's own shortcuts.
+      const commands = await h.bidi.send("script.evaluate", { expression: "browser.commands.getAll().then((all) => JSON.stringify(all))", target: { context: panel }, awaitPromise: true });
+      assert.equal(JSON.parse(commands.result.value).find((c) => c.name === "stop-all")?.shortcut, "Ctrl+Shift+Period");
+      // A scripted click is not the user's.
+      await h.bidi.evaluate(panel, `(() => { document.getElementById("stop-all").click(); return true; })()`);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal((await other.call("tabs_context", {})).isError, false);
       const stopAll = await h.bidi.evaluate(panel, `(() => { const r = document.getElementById("stop-all").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
       await h.bidi.click(panel, stopAll[0], stopAll[1]);
       await eventually(async () => assert.equal(textOf(await other.call("tabs_context", {})), STOPPED_MESSAGE));
@@ -629,6 +657,9 @@ describe("toolbar panel", () => {
       await h.bidi.send("browsingContext.close", { context: sessionTab });
       await new Promise((resolve) => setTimeout(resolve, 500));
       assert.equal(textOf(await other.call("tabs_context", { createIfEmpty: true })), STOPPED_MESSAGE);
+      await h.bidi.evaluate(panel, `(() => { for (const b of document.querySelectorAll("button")) if (b.textContent === "Resume") b.click(); return true; })()`);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal(textOf(await other.call("tabs_context", {})), STOPPED_MESSAGE);
       assert.ok((await pressAll(panel, "Resume")) >= 2);
       const reopened = await other.call("tabs_context", { createIfEmpty: true });
       assert.equal(reopened.isError, false, textOf(reopened));

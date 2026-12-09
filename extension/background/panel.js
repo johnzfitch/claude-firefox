@@ -15,8 +15,11 @@ export function createPanel({ api, approval, control }) {
 
   // Waiting sessions are stopped too, so allowing one later doesn't let it run before the user resumes it.
   async function stopAll() {
-    await Promise.all(approval.known().filter(([, decision]) => decision !== "denied").map(([sessionId]) => control.stop(sessionId)));
+    await Promise.all(approval.known().filter(([, decision]) => decision !== "denied").map(([sessionId, decision]) => control.stop(sessionId, labelsFor(decision))));
   }
+
+  // A session not yet allowed may share its ID with windows restored from an earlier run; labelling them would load them.
+  const labelsFor = (decision) => ({ labels: decision === "allowed" });
 
   return {
     pageUrl,
@@ -24,11 +27,12 @@ export function createPanel({ api, approval, control }) {
     // Resolves to the panel's new state, or null for any other sender.
     async handle(msg, sender) {
       if (!fromPanel(sender)) return null;
-      const known = new Set(approval.known().map(([sessionId]) => sessionId));
+      const known = new Map(approval.known());
       if (msg.type === "panel.stopAll") await stopAll();
       else if (msg.type === "panel.stop" || msg.type === "panel.resume") {
         // A session that has since ended is left alone.
-        if (known.has(msg.sessionId)) await (msg.type === "panel.stop" ? control.stop(msg.sessionId) : control.resume(msg.sessionId));
+        const decision = known.get(msg.sessionId);
+        if (decision) await (msg.type === "panel.stop" ? control.stop(msg.sessionId, labelsFor(decision)) : control.resume(msg.sessionId, labelsFor(decision)));
       } else if (msg.type !== "panel.state") return null;
       return { sessions: state() };
     },

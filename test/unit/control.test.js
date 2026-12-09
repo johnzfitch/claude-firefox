@@ -191,3 +191,14 @@ test("a Stop is saved, so a reloaded add-on still refuses the session, and the s
 test("control can't be made without the stop store", () => {
   assert.throws(() => createControl({ sessions: fakeSessions().sessions }), /stop store/);
 });
+
+test("a Stop without labels refuses calls but never looks the session up", async () => {
+  const looked = [];
+  const sessions = { setStopped: async (id) => { looked.push(id); }, setStatus: async () => {} };
+  const control = createControl({ sessions, stops: createStops(fakeStorage()), idleAfterMs: 5 });
+  await control.stop("s", { labels: false });
+  await assert.rejects(control.run("s", async () => "no"), { message: STOPPED_MESSAGE });
+  await control.resume("s", { labels: false });
+  assert.equal(await control.run("s", async () => "yes"), "yes");
+  assert.deepEqual(looked, []);
+});

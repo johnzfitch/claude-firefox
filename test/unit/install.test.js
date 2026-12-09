@@ -99,7 +99,6 @@ test("install copies the bridge into the app directory, installs its locked depe
     allowed_extensions: [ADDON_ID],
   });
   assert.equal(ADDON_ID, "claude-firefox@johnzfitch.github.io");
-  assert.deepEqual(result.mcpConfig, { mcpServers: { "claude-firefox": { command: "/opt/node/bin/node", args: [cli, "mcp", "--identity=release"] } } });
   assert.equal(result.claudeCommand, `claude mcp add --scope user claude-firefox -- '/opt/node/bin/node' '${cli}' mcp --identity=release`);
 });
 
