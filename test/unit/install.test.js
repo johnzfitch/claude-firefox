@@ -163,6 +163,52 @@ test("a failed npm ci, or one that leaves the SDK missing, keeps the previous in
   assert.equal(fs.existsSync(path.join(appDir, "app.new")), false);
 });
 
+test("a reinstall replaces the previous copy and leaves no staging or old copy behind", async () => {
+  const home = tmp();
+  const options = { homeDir: home, platform: "linux", env: { PATH: "", npm_execpath: "/n/npm-cli.js" }, nodePath: "/usr/bin/node", packageRoot: REPO, claude: false };
+  const appDir = path.join(home, ".local/share/claude-firefox");
+  await install({ ...options, run: fakeRun().run });
+  fs.writeFileSync(path.join(appDir, "app/stale.txt"), "from the previous install");
+  fs.mkdirSync(path.join(appDir, "app.old"));
+  await install({ ...options, run: fakeRun().run });
+  assert.equal(fs.existsSync(path.join(appDir, "app/stale.txt")), false);
+  assert.equal(fs.existsSync(path.join(appDir, "app/host/src/native-host.js")), true);
+  assert.deepEqual(fs.readdirSync(appDir).filter((name) => name.startsWith("app")), ["app"]);
+});
+
+// Windows refuses to delete a file another process holds open without sharing delete access, and to rename a folder
+// containing one. The old installer deleted the previous copy before swapping in the new one, so a locked file left a
+// half-deleted bridge. Node opens files with delete sharing, so PowerShell holds the lock.
+async function lockFile(file) {
+  const holder = spawn("powershell", ["-NoProfile", "-Command", `$f = [IO.File]::Open('${file.replace(/'/g, "''")}', 'Open', 'Read', 'Read'); 'ready'; Start-Sleep 60`]);
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("The lock holder did not start within 20 s")), 20_000);
+    holder.stdout.once("data", () => { clearTimeout(timer); resolve(); });
+    holder.once("error", (err) => { clearTimeout(timer); reject(err); });
+  });
+  return async () => {
+    holder.kill();
+    await once(holder, "exit");
+  };
+}
+
+test("a previous copy with a locked file is kept whole, and the install fails", { skip: process.platform !== "win32" && "Unix renames a folder whose files are open" }, async () => {
+  const home = tmp();
+  const options = { homeDir: home, platform: "linux", env: { PATH: "", npm_execpath: "/n/npm-cli.js" }, nodePath: "/usr/bin/node", packageRoot: REPO, claude: false };
+  const app = path.join(home, ".local/share/claude-firefox/app");
+  await install({ ...options, run: fakeRun().run });
+  const before = fs.readdirSync(app, { recursive: true }).sort();
+  const unlock = await lockFile(path.join(app, "host/src/native-host.js"));
+  try {
+    await assert.rejects(install({ ...options, run: fakeRun().run }), { code: "EPERM" });
+  } finally {
+    await unlock();
+  }
+  assert.deepEqual(fs.readdirSync(app, { recursive: true }).sort(), before);
+  assert.equal(fs.existsSync(`${app}.new`), false);
+  assert.equal(fs.existsSync(`${app}.old`), false);
+});
+
 test("install refuses a clone without its lockfile before writing the installed copy", async () => {
   const root = tmp();
   for (const entry of ["host/src", "package.json", "LICENSE"]) fs.cpSync(path.join(REPO, entry), path.join(root, entry), { recursive: true });

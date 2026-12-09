@@ -84,13 +84,30 @@ async function installCopy({ appDir, packageRoot, run, env, platform }) {
   try {
     await npm(run, env, platform, ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: staging });
     if (!fs.existsSync(path.join(staging, SDK_MARKER))) throw new Error(`npm ci finished but ${path.join(staging, SDK_MARKER)} is missing`);
-    fs.rmSync(target, { recursive: true, force: true });
-    fs.renameSync(staging, target);
+    swapIn(staging, target);
   } catch (err) {
     fs.rmSync(staging, { recursive: true, force: true });
     throw err;
   }
   return target;
+}
+
+// Renames rather than deletes the previous copy first: deleting can stop partway (Windows refuses to remove files
+// another process holds open), which would leave neither copy. If the new copy cannot take its place, the previous
+// one is put back. The previous copy is deleted only once the new one is in place, and a failure there is harmless.
+function swapIn(staging, target) {
+  const previous = `${target}.old`;
+  fs.rmSync(previous, { recursive: true, force: true });
+  const hadPrevious = fs.existsSync(target);
+  if (hadPrevious) fs.renameSync(target, previous);
+  try {
+    fs.renameSync(staging, target);
+  } catch (err) {
+    if (hadPrevious) fs.renameSync(previous, target);
+    throw err;
+  }
+  // A leftover app.old is removed at the start of the next install.
+  succeeds(() => fs.rmSync(previous, { recursive: true, force: true, maxRetries: 3 }));
 }
 
 export async function install({ homeDir = os.homedir(), platform = process.platform, env = process.env, nodePath = stableNodePath(env, platform), packageRoot = PACKAGE_ROOT, run = runCommand, claude = true } = {}) {
