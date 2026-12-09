@@ -1,4 +1,6 @@
-# Claude Code Bridge for Firefox
+# Claude Code Bridge (hardened fork)
+
+A fork of [llyfn/claude-in-firefox](https://github.com/llyfn/claude-in-firefox) that you build and install from source, with no automatic updates and tighter limits on what Claude can reach. [PLAN.md](PLAN.md) lists the changes, done and planned. The fork uses its own add-on ID, native host name, app directory and MCP server name (`claude-firefox`), so it never collides with an upstream install.
 
 Let Claude Code drive your everyday Firefox: open tabs, click, type, read pages, fill forms, take screenshots, and read console and network logs.
 
@@ -8,13 +10,16 @@ It works in your real profile, with your logins. Read [Safety](#safety) before y
 
 You need Firefox 140 or newer and Node 20 or newer, on macOS, Linux or Windows. On Linux, the Snap and Flatpak builds of Firefox are not supported. [Zen](https://zen-browser.app/) works too; see [Zen](#zen).
 
-1. **Add-on.** Install [Claude Code Bridge for Firefox](https://addons.mozilla.org/firefox/addon/claude-code-bridge-for-firefox/) from addons.mozilla.org.
-2. **Bridge.** Run:
+1. **Get the code and its locked dependencies:**
    ```bash
-   npx @llyfn/claude-in-firefox install
+   git clone https://github.com/johnzfitch/claude-firefox.git
+   cd claude-firefox
+   git checkout hardened
+   npm ci --ignore-scripts
    ```
-   This registers the bridge with Firefox and adds a `firefox` MCP server to Claude Code. Add `--no-claude` to skip the Claude Code step. Run it from your home folder, not inside a project: npx puts that project's `node_modules/.bin` first on PATH, where a package could stand in for `node`.
-3. **Use it.** Start a new Claude Code session and ask it to use Firefox.
+2. **Bridge.** Run `npm run install-host`. This copies the bridge into its app directory, installs exactly the dependency versions in `package-lock.json` there (checked against their integrity hashes, with no install scripts), registers it with Firefox, and adds a `claude-firefox` MCP server to Claude Code. Add `-- --no-claude` to skip the Claude Code step. Changes to your clone don't reach the installed bridge until you run this again.
+3. **Add-on.** The add-on is not signed by Mozilla, so it needs Firefox Nightly or Developer Edition with `xpinstall.signatures.required` set to `false` in `about:config`. Run `npm run build`, then in `about:addons` use the gear menu → *Install Add-on From File…* and pick the `.zip` in `web-ext-artifacts/`.
+4. **Use it.** Start a new Claude Code session and ask it to use Firefox.
 
 ## How it works
 
@@ -78,17 +83,17 @@ Zen copies every tab into every window, so a session window would hold all of yo
 
 ## Update and uninstall
 
-- **Update:** run `npx @llyfn/claude-in-firefox@latest install`. Firefox updates the add-on from addons.mozilla.org on its own.
-- **Uninstall:** run `npx @llyfn/claude-in-firefox uninstall`, then remove the add-on in `about:addons`. This removes the Claude Code entry, the Firefox registration and the bridge's files. `--no-claude` keeps the Claude Code entry.
+- **Update:** nothing updates on its own. Fetch, read the changes, then `npm ci --ignore-scripts`, `npm run install-host`, and rebuild and reinstall the add-on as in [Quick start](#quick-start).
+- **Uninstall:** run `node host/src/cli.js uninstall` in the clone, then remove the add-on in `about:addons`. This removes the Claude Code entry, the Firefox registration and the bridge's files. `--no-claude` keeps the Claude Code entry.
 
-With `--no-claude`, or when `claude` isn't on your PATH, the installer prints the `claude mcp add` command for you to run. If a `firefox` entry already exists, remove it first with `claude mcp remove --scope user firefox`.
+With `--no-claude`, or when `claude` isn't on your PATH, the installer prints the `claude mcp add` command for you to run. If a `claude-firefox` entry already exists, remove it first with `claude mcp remove --scope user claude-firefox`.
 
 ## Other MCP clients
 
 The installer also prints a JSON block like this. Add it to your client's MCP configuration; for Claude Desktop, that is `claude_desktop_config.json`.
 
 ```json
-{ "mcpServers": { "firefox": { "command": "<path to node>", "args": ["<app directory>/node_modules/@llyfn/claude-in-firefox/host/src/cli.js", "mcp"] } } }
+{ "mcpServers": { "claude-firefox": { "command": "<path to node>", "args": ["<app directory>/app/host/src/cli.js", "mcp", "--identity=release"] } } }
 ```
 
 Each client process is its own session, with its own window.
@@ -101,11 +106,11 @@ Each client process is its own session, with its own window.
 - **"Cannot access this page".** Firefox reserves that page for itself (see [Safety](#safety)).
 - **Clicks land in the wrong place.** Take a new screenshot first. Coordinates always refer to the tab's latest screenshot.
 
-The bridge lives in an app directory: `~/Library/Application Support/claude-in-firefox` on macOS, `~/.local/share/claude-in-firefox` on Linux, and `%LOCALAPPDATA%\claude-in-firefox` on Windows.
+The bridge lives in an app directory: `~/Library/Application Support/claude-firefox` on macOS, `~/.local/share/claude-firefox` on Linux, and `%LOCALAPPDATA%\claude-firefox` on Windows.
 
 ## Contributing
 
-To build, test or release the add-on, see [CONTRIBUTING.md](CONTRIBUTING.md).
+To build or test the add-on, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

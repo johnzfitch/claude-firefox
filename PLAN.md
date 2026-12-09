@@ -66,16 +66,16 @@ Rename every identity so an upstream install can never collide with or talk to t
 
 Change the install so nothing is downloaded at install time:
 
-- Replace the pack-and-`npm install` step with: point Firefox's native-messaging manifest and the Claude Code MCP entry at the clone itself, whose dependencies come from `npm ci --ignore-scripts` against the committed lockfile.
+- Replace the pack-and-`npm install` step. *As built:* the installer copies the bridge's code, `package.json` and `package-lock.json` into `<app dir>/app` and runs `npm ci --omit=dev --ignore-scripts` there. That installs exactly the locked versions, checked against their integrity hashes, with no install scripts. It stages into `app.new` and swaps it in only on success. This replaced the original idea of pointing Firefox at the clone itself, so that editing or switching branches in the clone doesn't change the live bridge.
 - Remove `release.yml`, `amo-metadata.json` and the npm publish config. Keep CI and tests.
 - Update the lockfile to clear the `npm audit` findings from Phase 0, and read the lockfile diff before committing it.
 
 Make tests runnable while your daily browser is open:
 
 - Today the harness refuses to run if a Firefox with the add-on is already connected, which your daily Nightly will be.
-- Add a build step that produces a *test build* of the add-on and bridge with its own add-on ID, host name, registry entry, app folder and pipe name, and have the harness use it. Environment variables alone can't do this: the add-on hard-codes the host name and Windows finds the host through the registry. The shipped code keeps fixed names.
+- Add a build step that produces a *test build* of the add-on and bridge with its own add-on ID, host name, registry entry, app folder and pipe name, and have the harness use it. Environment variables alone can't do this: the add-on hard-codes the host name and Windows finds the host through the registry. The shipped code keeps fixed names. *As built:* all names live in `host/src/identity.js` (a `release` and a `test` set). Entry points pick one with an `--identity=` flag that the installer writes into the wrapper and the MCP entry. The harness installs the test bridge, loads a copy of the add-on rewritten with the test ID and host name, and uninstalls the bridge afterwards.
 
-**Done when:** Claude Code opens a tab in Nightly through the fork, with the add-on loaded temporarily in a dev profile, and `npm test` and e2e pass.
+**Done when:** an MCP client opens a tab in Nightly through the fork's bridge and add-on, and `npm test` and e2e pass. (The e2e suite is that MCP client. Driving it from Claude Code itself means registering the MCP server in your Claude Code config, which is Phase 6.)
 
 ## Phase 2: bridge fixes (medium)
 
