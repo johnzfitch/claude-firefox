@@ -13,7 +13,7 @@ export function connectNative({ api, name, onMessage }) {
       if (full) onMessage(full);
     });
     port.onDisconnect.addListener((p) => {
-      console.warn(`Claude Code Bridge for Firefox: native host disconnected (${p.error?.message ?? "closed"}); retrying in ${delay / 1000}s`);
+      console.warn(`${api.runtime.getManifest().name}: native host disconnected (${p.error?.message ?? "closed"}); retrying in ${delay / 1000}s`);
       port = null;
       setTimeout(connect, delay);
       delay = Math.min(delay * 2, 30_000);

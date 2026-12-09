@@ -7,14 +7,14 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { coerceArgs } from "./coerce.js";
 import { bridgeProof, encode, onMessages } from "./framing.js";
-import { PACKAGE_VERSION, bridgeAddress, bridgeKey, isMain, verifySocketDir } from "./paths.js";
+import { IDENTITY, PACKAGE_VERSION, REINSTALL_HINT, bridgeAddress, bridgeKey, isMain, verifySocketDir } from "./paths.js";
 import { TOOLS, TOOL_BY_NAME } from "./tools.js";
 
 export const CALL_TIMEOUT_MS = 30_000;
 export const BATCH_TIMEOUT_MS = 90_000;
 export const HANDSHAKE_TIMEOUT_MS = 5_000;
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
-export const NOT_CONNECTED_MESSAGE = "Firefox extension not connected — is Firefox running with the Claude Code Bridge for Firefox add-on installed, and has `npx @llyfn/claude-in-firefox install` been run?";
+export const NOT_CONNECTED_MESSAGE = `Firefox extension not connected — is Firefox running with the add-on installed? If it is, the bridge may not be installed: ${REINSTALL_HINT}.`;
 const UNVERIFIED_HOST_MESSAGE = "The process serving the bridge pipe could not prove that it holds the key in pipe-key, so another program may be using the pipe name.";
 
 const MIME_TYPES = {
@@ -181,7 +181,7 @@ async function withFileContents({ paths, ...rest }) {
 }
 
 export function createMcpServer({ bridge }) {
-  const server = new Server({ name: "claude-in-firefox", version: PACKAGE_VERSION }, { capabilities: { tools: {} } });
+  const server = new Server({ name: IDENTITY.mcpName, version: PACKAGE_VERSION }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     try {

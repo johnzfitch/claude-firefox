@@ -9,23 +9,23 @@ import { fileURLToPath } from "node:url";
 import { findExecutable, install, runCommand, stableNodePath, uninstall } from "../../host/src/install.js";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
-const VERSION = JSON.parse(fs.readFileSync(path.join(REPO, "package.json"), "utf8")).version;
 const ADDON_ID = JSON.parse(fs.readFileSync(path.join(REPO, "extension/manifest.json"), "utf8")).browser_specific_settings.gecko.id;
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "cfb-install-"));
-const PIPE = /^\\\\\.\\pipe\\claude-firefox-bridge-[0-9a-f]{32}\n$/;
+const PIPE = /^\\\\\.\\pipe\\johnzfitch-claude-firefox-[0-9a-f]{32}\n$/;
 const KEY = /^[0-9a-f]{64}\n$/;
+const SDK = "node_modules/@modelcontextprotocol/sdk/package.json";
+const CI_ARGS = ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"];
 
+// Stands in for npm and claude. npm ci "installs" by writing the SDK's package.json into the folder it runs in.
 function fakeRun({ failing = [], skipPackage = false } = {}) {
   const calls = [];
   const run = async (command, args, options = {}) => {
     calls.push({ command: path.basename(command), args, cwd: options.cwd });
     if (failing.some((f) => [command, ...args].join(" ").includes(f))) throw new Error(`${command} failed`);
-    if (args.includes("install") && !skipPackage) {
-      const host = path.join(args[args.indexOf("--prefix") + 1], "node_modules/@llyfn/claude-in-firefox/host/src");
-      fs.mkdirSync(host, { recursive: true });
-      fs.writeFileSync(path.join(host, "native-host.js"), "");
+    if (args.includes("ci") && !skipPackage) {
+      fs.mkdirSync(path.join(options.cwd, path.dirname(SDK)), { recursive: true });
+      fs.writeFileSync(path.join(options.cwd, SDK), "{}");
     }
-    if (args.includes("pack")) return { stdout: `llyfn-claude-in-firefox-${VERSION}.tgz\n`, stderr: "" };
     return { stdout: "", stderr: "" };
   };
   return { run, calls };
@@ -62,42 +62,45 @@ async function blockRemoval(dir) {
   };
 }
 
-test("install from a clone packs it, installs the tarball into the app directory, writes the wrapper and manifest, and registers with Claude Code", async () => {
+test("install copies the bridge into the app directory, installs its locked dependencies there, writes the wrapper and manifest, and registers with Claude Code", async () => {
   const home = tmp();
   const { run, calls } = fakeRun();
   const env = { PATH: binDir("claude"), npm_execpath: "/npm/bin/npm-cli.js" };
   const result = await install({ homeDir: home, platform: "darwin", env, nodePath: "/opt/node/bin/node", packageRoot: REPO, run });
 
-  const appDir = path.join(home, "Library/Application Support/claude-in-firefox");
-  const pkgDir = path.join(appDir, "node_modules/@llyfn/claude-in-firefox");
-  const cli = path.join(pkgDir, "host/src/cli.js");
+  const appDir = path.join(home, "Library/Application Support/claude-firefox");
+  const installedDir = path.join(appDir, "app");
+  const cli = path.join(installedDir, "host/src/cli.js");
   assert.equal(result.appDir, appDir);
-  assert.equal(result.pkgDir, pkgDir);
+  assert.equal(result.installedDir, installedDir);
 
-  const [pack, npmInstall, remove, add, ...rest] = calls;
+  const [ci, remove, add, ...rest] = calls;
   assert.equal(rest.length, 0);
-  assert.equal(pack.command, path.basename(process.execPath));
-  assert.deepEqual(pack.args.slice(0, 3), ["/npm/bin/npm-cli.js", "pack", "--pack-destination"]);
-  assert.equal(pack.cwd, REPO);
-  assert.deepEqual(npmInstall.args.slice(0, -1), ["/npm/bin/npm-cli.js", "install", "--prefix", appDir, "--omit=dev", "--no-audit", "--no-fund"]);
-  assert.equal(npmInstall.args.at(-1), path.join(pack.args[3], `llyfn-claude-in-firefox-${VERSION}.tgz`));
-  assert.equal(fs.existsSync(pack.args[3]), false);
-  assert.deepEqual([remove.command, ...remove.args], ["claude", "mcp", "remove", "--scope", "user", "firefox"]);
-  assert.deepEqual([add.command, ...add.args], ["claude", "mcp", "add", "--scope", "user", "firefox", "--", "/opt/node/bin/node", cli, "mcp"]);
+  assert.equal(ci.command, path.basename(process.execPath));
+  assert.deepEqual(ci.args, ["/npm/bin/npm-cli.js", ...CI_ARGS]);
+  assert.equal(ci.cwd, `${installedDir}.new`);
+  assert.equal(fs.existsSync(`${installedDir}.new`), false);
+  assert.deepEqual(fs.readdirSync(installedDir).sort(), ["LICENSE", "host", "node_modules", "package-lock.json", "package.json"]);
+  assert.equal(fs.readFileSync(path.join(installedDir, "package-lock.json"), "utf8"), fs.readFileSync(path.join(REPO, "package-lock.json"), "utf8"));
+  assert.equal(fs.readFileSync(cli, "utf8"), fs.readFileSync(path.join(REPO, "host/src/cli.js"), "utf8"));
+
+  assert.deepEqual([remove.command, ...remove.args], ["claude", "mcp", "remove", "--scope", "user", "claude-firefox"]);
+  assert.deepEqual([add.command, ...add.args], ["claude", "mcp", "add", "--scope", "user", "claude-firefox", "--", "/opt/node/bin/node", cli, "mcp", "--identity=release"]);
   assert.equal(result.claudeStatus, "registered");
 
   assert.equal(result.wrapperPath, path.join(appDir, "native-host"));
-  assert.equal(fs.readFileSync(result.wrapperPath, "utf8"), `#!/bin/sh\nexec '/opt/node/bin/node' '${path.join(pkgDir, "host/src/native-host.js")}' "$@"\n`);
-  assert.equal(result.manifestPath, path.join(home, "Library/Application Support/Mozilla/NativeMessagingHosts/claude_firefox_bridge.json"));
+  assert.equal(fs.readFileSync(result.wrapperPath, "utf8"), `#!/bin/sh\nexec '/opt/node/bin/node' '${path.join(installedDir, "host/src/native-host.js")}' --identity=release "$@"\n`);
+  assert.equal(result.manifestPath, path.join(home, "Library/Application Support/Mozilla/NativeMessagingHosts/johnzfitch_claude_firefox.json"));
   assert.deepEqual(JSON.parse(fs.readFileSync(result.manifestPath, "utf8")), {
-    name: "claude_firefox_bridge",
-    description: "Claude Code Bridge for Firefox",
+    name: "johnzfitch_claude_firefox",
+    description: "Claude Code Bridge (hardened fork)",
     path: result.wrapperPath,
     type: "stdio",
     allowed_extensions: [ADDON_ID],
   });
-  assert.deepEqual(result.mcpConfig, { mcpServers: { firefox: { command: "/opt/node/bin/node", args: [cli, "mcp"] } } });
-  assert.equal(result.claudeCommand, `claude mcp add --scope user firefox -- '/opt/node/bin/node' '${cli}' mcp`);
+  assert.equal(ADDON_ID, "claude-firefox@johnzfitch.github.io");
+  assert.deepEqual(result.mcpConfig, { mcpServers: { "claude-firefox": { command: "/opt/node/bin/node", args: [cli, "mcp", "--identity=release"] } } });
+  assert.equal(result.claudeCommand, `claude mcp add --scope user claude-firefox -- '/opt/node/bin/node' '${cli}' mcp --identity=release`);
 });
 
 test("the macOS and Linux wrapper is executable", { skip: process.platform === "win32" && "Windows has no Unix file modes" }, async () => {
@@ -115,24 +118,14 @@ test("the macOS and Linux wrapper and the printed claude command quote paths for
   const result = await install({ homeDir: home, platform: "linux", env: { PATH: "", npm_execpath: "/n/npm-cli.js" }, nodePath, packageRoot: REPO, run: fakeRun().run, claude: false });
 
   const quotedNode = `'${root}/it'\\''s $(touch pwned) \`touch pwned2\` 100%/node'`;
-  const quotedPkg = `'${root}/o'\\''brien home/.local/share/claude-in-firefox/node_modules/@llyfn/claude-in-firefox`;
-  assert.equal(fs.readFileSync(result.wrapperPath, "utf8"), `#!/bin/sh\nexec ${quotedNode} ${quotedPkg}/host/src/native-host.js' "$@"\n`);
-  assert.equal(result.claudeCommand, `claude mcp add --scope user firefox -- ${quotedNode} ${quotedPkg}/host/src/cli.js' mcp`);
+  const quotedApp = `'${root}/o'\\''brien home/.local/share/claude-firefox/app`;
+  assert.equal(fs.readFileSync(result.wrapperPath, "utf8"), `#!/bin/sh\nexec ${quotedNode} ${quotedApp}/host/src/native-host.js' --identity=release "$@"\n`);
+  assert.equal(result.claudeCommand, `claude mcp add --scope user claude-firefox -- ${quotedNode} ${quotedApp}/host/src/cli.js' mcp --identity=release`);
 
   const cwd = tmp();
   const { stdout } = spawnSync(result.wrapperPath, ["--from-firefox"], { cwd, encoding: "utf8" });
-  assert.equal(stdout, `${path.join(home, ".local/share/claude-in-firefox/node_modules/@llyfn/claude-in-firefox/host/src/native-host.js")}\n--from-firefox\n`);
+  assert.equal(stdout, `${path.join(home, ".local/share/claude-firefox/app/host/src/native-host.js")}\n--identity=release\n--from-firefox\n`);
   assert.deepEqual(fs.readdirSync(cwd), []);
-});
-
-test("install from a published copy installs its own version from the registry", async () => {
-  const root = path.join(tmp(), "node_modules/@llyfn/claude-in-firefox");
-  fs.mkdirSync(root, { recursive: true });
-  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "@llyfn/claude-in-firefox", version: "9.9.9" }));
-  const { run, calls } = fakeRun();
-  await install({ homeDir: tmp(), platform: "linux", env: { PATH: "", npm_execpath: "/npm/bin/npm-cli.js" }, nodePath: "/usr/bin/node", packageRoot: root, run, claude: false });
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].args.at(-1), "@llyfn/claude-in-firefox@9.9.9");
 });
 
 test("npx's execpath is swapped for npm's, and without one npm is found on PATH", async () => {
@@ -141,38 +134,43 @@ test("npx's execpath is swapped for npm's, and without one npm is found on PATH"
   assert.equal(first.calls[0].args[0], path.join("/npm/bin", "npm-cli.js"));
   const second = fakeRun();
   await install({ homeDir: tmp(), platform: "linux", env: { PATH: binDir("npm") }, nodePath: "/usr/bin/node", packageRoot: REPO, run: second.run, claude: false });
-  assert.deepEqual([second.calls[0].command, second.calls[0].args[0]], ["npm", "pack"]);
+  assert.deepEqual([second.calls[0].command, ...second.calls[0].args], ["npm", ...CI_ARGS]);
   await assert.rejects(install({ homeDir: tmp(), platform: "linux", env: { PATH: "" }, nodePath: "/usr/bin/node", packageRoot: REPO, run: fakeRun().run, claude: false }), /npm was not found on PATH/);
 });
 
 test("an npm_execpath that is not npm's falls back to npm on PATH", async () => {
   const { run, calls } = fakeRun();
   await install({ homeDir: tmp(), platform: "linux", env: { PATH: binDir("npm"), npm_execpath: "/x/pnpm.cjs" }, nodePath: "/usr/bin/node", packageRoot: REPO, run, claude: false });
-  assert.deepEqual([calls[0].command, calls[0].args[0]], ["npm", "pack"]);
+  assert.deepEqual([calls[0].command, calls[0].args[0]], ["npm", "ci"]);
 });
 
-test("a clone under some node_modules folder is packed, not fetched from the registry", async () => {
-  const root = path.join(tmp(), "node_modules/foo/clone");
-  fs.mkdirSync(root, { recursive: true });
-  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "x", version: "1.0.0" }));
-  const { run, calls } = fakeRun();
-  await install({ homeDir: tmp(), platform: "linux", env: { PATH: "", npm_execpath: "/n/npm-cli.js" }, nodePath: "/usr/bin/node", packageRoot: root, run, claude: false });
-  assert.equal(calls[0].args[1], "pack");
-});
-
-test("install fails when npm did not produce the package, and a failing npm install leaves the previous install alone", async () => {
+test("a failed npm ci, or one that leaves the SDK missing, keeps the previous install and removes the staging copy", async () => {
   const home = tmp();
   const env = { PATH: "", npm_execpath: "/n/npm-cli.js" };
   const options = { homeDir: home, platform: "linux", env, nodePath: "/usr/bin/node", packageRoot: REPO, claude: false };
-  await assert.rejects(install({ ...options, run: fakeRun({ skipPackage: true }).run }), /npm installed .* but .*claude-in-firefox is missing/);
-  const legacy = path.join(home, ".local/share/claude-in-firefox/host");
-  const manifest = path.join(home, ".mozilla/native-messaging-hosts/claude_firefox_bridge.json");
-  fs.mkdirSync(legacy, { recursive: true });
+  const appDir = path.join(home, ".local/share/claude-firefox");
+  const previous = path.join(appDir, "app/host/src/native-host.js");
+  const manifest = path.join(home, ".mozilla/native-messaging-hosts/johnzfitch_claude_firefox.json");
+  fs.mkdirSync(path.dirname(previous), { recursive: true });
+  fs.writeFileSync(previous, "previous");
   fs.mkdirSync(path.dirname(manifest), { recursive: true });
   fs.writeFileSync(manifest, "old");
-  await assert.rejects(install({ ...options, run: fakeRun({ failing: ["install"] }).run }), /failed/);
-  assert.equal(fs.existsSync(legacy), true);
+
+  await assert.rejects(install({ ...options, run: fakeRun({ failing: ["ci"] }).run }), /failed/);
+  await assert.rejects(install({ ...options, run: fakeRun({ skipPackage: true }).run }), /npm ci finished but .*sdk.*package\.json is missing/);
+  assert.equal(fs.readFileSync(previous, "utf8"), "previous");
   assert.equal(fs.readFileSync(manifest, "utf8"), "old");
+  assert.equal(fs.existsSync(path.join(appDir, "app.new")), false);
+});
+
+test("install refuses a clone without its lockfile before writing the installed copy", async () => {
+  const root = tmp();
+  for (const entry of ["host/src", "package.json", "LICENSE"]) fs.cpSync(path.join(REPO, entry), path.join(root, entry), { recursive: true });
+  const home = tmp();
+  const { run, calls } = fakeRun();
+  await assert.rejects(install({ homeDir: home, platform: "linux", env: { PATH: "", npm_execpath: "/n/npm-cli.js" }, nodePath: "/usr/bin/node", packageRoot: root, run, claude: false }), /package-lock\.json is missing/);
+  assert.equal(calls.length, 0);
+  assert.equal(fs.existsSync(path.join(home, ".local/share/claude-firefox/app.new")), false);
 });
 
 test("--no-claude leaves Claude Code alone, and a missing claude prints the command instead", async () => {
@@ -184,7 +182,7 @@ test("--no-claude leaves Claude Code alone, and a missing claude prints the comm
   const missing = fakeRun();
   const b = await install({ homeDir: tmp(), platform: "linux", env: { PATH: "", npm_execpath: "/npm/bin/npm-cli.js" }, nodePath: "/usr/bin/node", packageRoot: REPO, run: missing.run });
   assert.equal(b.claudeStatus, "not-found");
-  assert.match(b.claudeCommand, /^claude mcp add --scope user firefox -- '\/usr\/bin\/node' '.*cli\.js' mcp$/);
+  assert.match(b.claudeCommand, /^claude mcp add --scope user claude-firefox -- '\/usr\/bin\/node' '.*cli\.js' mcp --identity=release$/);
 });
 
 test("a failing claude mcp remove is ignored and a failing add is reported without aborting the install", async () => {
@@ -195,14 +193,14 @@ test("a failing claude mcp remove is ignored and a failing add is reported witho
   assert.equal(bad.claudeStatus, "failed");
   assert.match(bad.claudeError, /failed/);
   assert.equal(fs.existsSync(bad.manifestPath), true);
-  assert.match(bad.claudeCommand, /^claude mcp add --scope user firefox -- '\/usr\/bin\/node' '.*cli\.js' mcp$/);
+  assert.match(bad.claudeCommand, /^claude mcp add --scope user claude-firefox -- '\/usr\/bin\/node' '.*cli\.js' mcp --identity=release$/);
 });
 
 test("on Linux the app directory is under ~/.local/share and the manifest under ~/.mozilla", async () => {
   const home = tmp();
   const result = await install({ homeDir: home, platform: "linux", env: { PATH: "", npm_execpath: "/n/npm-cli.js" }, nodePath: "/usr/bin/node", packageRoot: REPO, run: fakeRun().run, claude: false });
-  assert.equal(result.appDir, path.join(home, ".local/share/claude-in-firefox"));
-  assert.equal(result.manifestPath, path.join(home, ".mozilla/native-messaging-hosts/claude_firefox_bridge.json"));
+  assert.equal(result.appDir, path.join(home, ".local/share/claude-firefox"));
+  assert.equal(result.manifestPath, path.join(home, ".mozilla/native-messaging-hosts/johnzfitch_claude_firefox.json"));
 });
 
 test("on Windows install writes a .cmd wrapper, the pipe name and the manifest in the app directory, and registers the manifest in the registry", async () => {
@@ -210,20 +208,20 @@ test("on Windows install writes a .cmd wrapper, the pipe name and the manifest i
   const { run, calls } = fakeRun();
   const env = { PATH: "", LOCALAPPDATA: local, npm_execpath: "C:/npm/npm-cli.js" };
   const result = await install({ homeDir: tmp(), platform: "win32", env, nodePath: "C:\\node\\node.exe", packageRoot: REPO, run, claude: false });
-  const appDir = path.join(local, "claude-in-firefox");
+  const appDir = path.join(local, "claude-firefox");
   assert.equal(result.wrapperPath, path.join(appDir, "native-host.cmd"));
-  assert.equal(fs.readFileSync(result.wrapperPath, "utf8"), `@echo off\r\n"C:\\node\\node.exe" "%~dp0node_modules\\@llyfn\\claude-in-firefox\\host\\src\\native-host.js" %*\r\n`);
-  assert.equal(result.claudeCommand, `claude mcp add --scope user firefox -- "C:\\node\\node.exe" "${path.join(appDir, "node_modules/@llyfn/claude-in-firefox/host/src/cli.js")}" mcp`);
+  assert.equal(fs.readFileSync(result.wrapperPath, "utf8"), `@echo off\r\n"C:\\node\\node.exe" "%~dp0app\\host\\src\\native-host.js" --identity=release %*\r\n`);
+  assert.equal(result.claudeCommand, `claude mcp add --scope user claude-firefox -- "C:\\node\\node.exe" "${path.join(appDir, "app/host/src/cli.js")}" mcp --identity=release`);
   assert.match(fs.readFileSync(path.join(appDir, "pipe-name"), "utf8"), PIPE);
-  assert.equal(result.manifestPath, path.join(appDir, "claude_firefox_bridge.json"));
-  assert.deepEqual([calls.at(-1).command, ...calls.at(-1).args], ["reg", "add", "HKCU\\Software\\Mozilla\\NativeMessagingHosts\\claude_firefox_bridge", "/ve", "/t", "REG_SZ", "/d", result.manifestPath, "/f"]);
+  assert.equal(result.manifestPath, path.join(appDir, "johnzfitch_claude_firefox.json"));
+  assert.deepEqual([calls.at(-1).command, ...calls.at(-1).args], ["reg", "add", "HKCU\\Software\\Mozilla\\NativeMessagingHosts\\johnzfitch_claude_firefox", "/ve", "/t", "REG_SZ", "/d", result.manifestPath, "/f"]);
 });
 
 test("on Windows the node path is double-quoted with percent signs doubled, and a non-ASCII one is warned about", async () => {
   const env = { PATH: "", LOCALAPPDATA: tmp(), npm_execpath: "C:/npm/npm-cli.js" };
   const options = { homeDir: tmp(), platform: "win32", env, packageRoot: REPO, run: fakeRun().run, claude: false };
   const plain = await install({ ...options, nodePath: "C:\\it's $(touch x) `y` 100%\\node.exe" });
-  assert.equal(fs.readFileSync(plain.wrapperPath, "utf8"), `@echo off\r\n"C:\\it's $(touch x) \`y\` 100%%\\node.exe" "%~dp0node_modules\\@llyfn\\claude-in-firefox\\host\\src\\native-host.js" %*\r\n`);
+  assert.equal(fs.readFileSync(plain.wrapperPath, "utf8"), `@echo off\r\n"C:\\it's $(touch x) \`y\` 100%%\\node.exe" "%~dp0app\\host\\src\\native-host.js" --identity=release %*\r\n`);
   assert.deepEqual(plain.warnings, []);
   const odd = await install({ ...options, nodePath: "C:\\Users\\\u00e9\\node.exe" });
   assert.deepEqual(odd.warnings, ["Node is installed at a path with non-ASCII characters (C:\\Users\\\u00e9\\node.exe); Firefox may fail to start the native host. Install Node in a path with only ASCII characters if the add-on cannot connect."]);
@@ -233,7 +231,7 @@ test("the Windows pipe name and key are created once and kept", async () => {
   const local = tmp();
   const env = { PATH: "", LOCALAPPDATA: local, npm_execpath: "C:/npm/npm-cli.js" };
   const options = { homeDir: tmp(), platform: "win32", env, nodePath: "node.exe", packageRoot: REPO, claude: false };
-  const read = (name) => fs.readFileSync(path.join(local, "claude-in-firefox", name), "utf8");
+  const read = (name) => fs.readFileSync(path.join(local, "claude-firefox", name), "utf8");
   await install({ ...options, run: fakeRun().run });
   const name = read("pipe-name");
   const key = read("pipe-key");
@@ -243,26 +241,17 @@ test("the Windows pipe name and key are created once and kept", async () => {
   assert.equal(read("pipe-key"), key);
 });
 
-test("install replaces a malformed Windows pipe name or key", async () => {
+test("install replaces a malformed Windows pipe name or key, including an upstream pipe name", async () => {
   const local = tmp();
   const env = { PATH: "", LOCALAPPDATA: local, npm_execpath: "C:/npm/npm-cli.js" };
   const options = { homeDir: tmp(), platform: "win32", env, nodePath: "node.exe", packageRoot: REPO, claude: false };
-  const file = (name) => path.join(local, "claude-in-firefox", name);
-  fs.mkdirSync(path.join(local, "claude-in-firefox"));
-  fs.writeFileSync(file("pipe-name"), "\\\\.\\pipe\\something-else\n");
+  const file = (name) => path.join(local, "claude-firefox", name);
+  fs.mkdirSync(path.join(local, "claude-firefox"));
+  fs.writeFileSync(file("pipe-name"), `\\\\.\\pipe\\claude-firefox-bridge-${"a1".repeat(16)}\n`);
   fs.writeFileSync(file("pipe-key"), "not a key\n");
   await install({ ...options, run: fakeRun().run });
   assert.match(fs.readFileSync(file("pipe-name"), "utf8"), PIPE);
   assert.match(fs.readFileSync(file("pipe-key"), "utf8"), KEY);
-});
-
-test("install removes the host folder left by 0.1 and 0.2", async () => {
-  const home = tmp();
-  const legacy = path.join(home, ".local/share/claude-in-firefox/host");
-  fs.mkdirSync(legacy, { recursive: true });
-  fs.writeFileSync(path.join(legacy, "native-host.js"), "");
-  await install({ homeDir: home, platform: "linux", env: { PATH: "", npm_execpath: "/n/npm-cli.js" }, nodePath: "/usr/bin/node", packageRoot: REPO, run: fakeRun().run, claude: false });
-  assert.equal(fs.existsSync(legacy), false);
 });
 
 test("uninstall removes the Claude Code entry, the manifest and the app directory", async () => {
@@ -271,8 +260,8 @@ test("uninstall removes the Claude Code entry, the manifest and the app director
   const installed = await install({ homeDir: home, platform: "linux", env, nodePath: "/usr/bin/node", packageRoot: REPO, run: fakeRun().run, claude: false });
   const { run, calls } = fakeRun();
   const { removed } = await uninstall({ homeDir: home, platform: "linux", env, run });
-  assert.deepEqual(calls.map((c) => [c.command, ...c.args]), [["claude", "mcp", "remove", "--scope", "user", "firefox"]]);
-  assert.deepEqual(removed, ['Claude Code MCP server "firefox"', installed.manifestPath, installed.appDir]);
+  assert.deepEqual(calls.map((c) => [c.command, ...c.args]), [["claude", "mcp", "remove", "--scope", "user", "claude-firefox"]]);
+  assert.deepEqual(removed, ['Claude Code MCP server "claude-firefox"', installed.manifestPath, installed.appDir]);
   assert.equal(fs.existsSync(installed.appDir), false);
   assert.equal(fs.existsSync(installed.manifestPath), false);
 });
@@ -283,8 +272,8 @@ test("uninstall on Windows deletes the registry key, and --no-claude skips Claud
   await install({ homeDir: tmp(), platform: "win32", env, nodePath: "node.exe", packageRoot: REPO, run: fakeRun().run, claude: false });
   const { run, calls } = fakeRun();
   const { removed } = await uninstall({ homeDir: tmp(), platform: "win32", env, run, claude: false });
-  assert.deepEqual(calls.map((c) => [c.command, ...c.args]), [["reg", "delete", "HKCU\\Software\\Mozilla\\NativeMessagingHosts\\claude_firefox_bridge", "/f"]]);
-  assert.deepEqual(removed, ["registry key HKCU\\Software\\Mozilla\\NativeMessagingHosts\\claude_firefox_bridge", path.join(local, "claude-in-firefox")]);
+  assert.deepEqual(calls.map((c) => [c.command, ...c.args]), [["reg", "delete", "HKCU\\Software\\Mozilla\\NativeMessagingHosts\\johnzfitch_claude_firefox", "/f"]]);
+  assert.deepEqual(removed, ["registry key HKCU\\Software\\Mozilla\\NativeMessagingHosts\\johnzfitch_claude_firefox", path.join(local, "claude-firefox")]);
 });
 
 test("uninstall reports when there is nothing to remove", async () => {
@@ -300,7 +289,7 @@ test("uninstall fails before touching Claude Code on an unsupported platform, an
   assert.deepEqual(clean.failed, []);
 
   const home = tmp();
-  const appDir = path.join(home, ".local/share/claude-in-firefox");
+  const appDir = path.join(home, ".local/share/claude-firefox");
   fs.mkdirSync(path.join(appDir, "sub"), { recursive: true });
   const unblock = await blockRemoval(appDir);
   try {

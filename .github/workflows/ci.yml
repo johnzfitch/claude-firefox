@@ -63,7 +63,6 @@ jobs:
           Invoke-WebRequest "https://download.mozilla.org/?product=firefox-devedition-latest-ssl&os=win64&lang=en-US" -OutFile "$env:RUNNER_TEMP\firefox.exe"
           Start-Process -FilePath "$env:RUNNER_TEMP\firefox.exe" -ArgumentList "/S" -Wait
           "FIREFOX_BIN=C:\Program Files\Firefox Developer Edition\firefox.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - run: npm run install-host -- --no-claude
       # Firefox opens windows maximized on screens smaller than 1280x1040, and with no window manager resize_window cannot restore them.
       - name: End-to-end tests (Linux)
         if: runner.os == 'Linux'

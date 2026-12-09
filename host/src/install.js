@@ -1,13 +1,14 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { EXTENSION_ID, HOST_NAME, PACKAGE_NAME, PIPE_KEY_FILE, PIPE_NAME_FILE, REGISTRY_KEY, appDirFor, bridgeAddress, bridgeKey, nativeManifestPath, packageDirFor } from "./paths.js";
+import os from "node:os";
+import { IDENTITY_FLAG } from "./identity.js";
+import { APP_SUBDIR, EXTENSION_ID, HOST_NAME, IDENTITY, PACKAGE_ROOT, PIPE_KEY_FILE, PIPE_NAME_FILE, REGISTRY_KEY, appDirFor, bridgeAddress, bridgeKey, nativeManifestPath, newPipeName } from "./paths.js";
 
-const PACKAGE_ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const MCP_NAME = "firefox";
+// What the installed copy needs: the bridge's own code, and the manifest and lockfile npm ci installs from.
+const COPIED = ["host/src", "package.json", "package-lock.json", "LICENSE"];
+const SDK_MARKER = "node_modules/@modelcontextprotocol/sdk/package.json";
 
 const succeeds = (fn) => {
   try {
@@ -69,77 +70,70 @@ function npm(run, env, platform, args, options) {
   return run(npmPath, args, options);
 }
 
-function verifyInstalled(pkgDir, source) {
-  if (!fs.existsSync(path.join(pkgDir, "host", "src", "native-host.js"))) throw new Error(`npm installed ${source} but ${pkgDir} is missing`);
-}
-
-function isInstalledPackage(root) {
-  const parts = root.split(/[\\/]/).filter(Boolean);
-  return parts.at(-2) === "@llyfn" && parts.at(-3) === "node_modules";
-}
-
-async function installPackage({ appDir, pkgDir, packageRoot, run, env, platform }) {
-  const { version } = JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8"));
-  if (isInstalledPackage(packageRoot)) {
-    const source = `${PACKAGE_NAME}@${version}`;
-    await npm(run, env, platform, ["install", "--prefix", appDir, "--omit=dev", "--no-audit", "--no-fund", source]);
-    verifyInstalled(pkgDir, source);
-    return;
+// The installed copy is staged next to the old one and swapped in only once npm ci has succeeded, so a failed
+// install leaves the working bridge alone. npm ci installs exactly the versions in package-lock.json, checks each
+// package against its integrity hash, and with --ignore-scripts runs none of their install scripts.
+async function installCopy({ appDir, packageRoot, run, env, platform }) {
+  for (const entry of COPIED) {
+    if (!fs.existsSync(path.join(packageRoot, entry))) throw new Error(`${path.join(packageRoot, entry)} is missing; install from a complete clone`);
   }
-  // A folder install would symlink the clone; a packed tarball installs exactly what users get.
-  const packDir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-firefox-pack-"));
+  const target = path.join(appDir, APP_SUBDIR);
+  const staging = `${target}.new`;
+  fs.rmSync(staging, { recursive: true, force: true });
+  for (const entry of COPIED) fs.cpSync(path.join(packageRoot, entry), path.join(staging, entry), { recursive: true });
   try {
-    const { stdout } = await npm(run, env, platform, ["pack", "--pack-destination", packDir, "--silent"], { cwd: packageRoot });
-    const tarball = path.join(packDir, stdout.trim().split(/\r?\n/).pop());
-    await npm(run, env, platform, ["install", "--prefix", appDir, "--omit=dev", "--no-audit", "--no-fund", tarball]);
-    verifyInstalled(pkgDir, tarball);
-  } finally {
-    fs.rmSync(packDir, { recursive: true, force: true });
+    await npm(run, env, platform, ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: staging });
+    if (!fs.existsSync(path.join(staging, SDK_MARKER))) throw new Error(`npm ci finished but ${path.join(staging, SDK_MARKER)} is missing`);
+    fs.rmSync(target, { recursive: true, force: true });
+    fs.renameSync(staging, target);
+  } catch (err) {
+    fs.rmSync(staging, { recursive: true, force: true });
+    throw err;
   }
+  return target;
 }
 
 export async function install({ homeDir = os.homedir(), platform = process.platform, env = process.env, nodePath = stableNodePath(env, platform), packageRoot = PACKAGE_ROOT, run = runCommand, claude = true } = {}) {
   const appDir = appDirFor(homeDir, platform, env);
   const manifestPath = nativeManifestPath(homeDir, platform, env);
-  const pkgDir = packageDirFor(appDir);
-  const cliScript = path.join(pkgDir, "host", "src", "cli.js");
-  const hostScript = path.join(pkgDir, "host", "src", "native-host.js");
+  const identityArg = `${IDENTITY_FLAG}${IDENTITY.name}`;
   fs.mkdirSync(appDir, { recursive: true });
-  await installPackage({ appDir, pkgDir, packageRoot, run, env, platform });
+  const installedDir = await installCopy({ appDir, packageRoot, run, env, platform });
+  const cliScript = path.join(installedDir, "host", "src", "cli.js");
+  const hostScript = path.join(installedDir, "host", "src", "native-host.js");
 
   let wrapperPath;
   const warnings = [];
   if (platform === "win32") {
     wrapperPath = path.join(appDir, "native-host.cmd");
     // The wrapper's bytes are decoded with the OEM code page, so it names the host script relative to itself instead of embedding profile paths.
-    fs.writeFileSync(wrapperPath, `@echo off\r\n"${nodePath.replace(/%/g, "%%")}" "%~dp0node_modules\\@llyfn\\claude-in-firefox\\host\\src\\native-host.js" %*\r\n`);
+    fs.writeFileSync(wrapperPath, `@echo off\r\n"${nodePath.replace(/%/g, "%%")}" "%~dp0${APP_SUBDIR}\\host\\src\\native-host.js" ${identityArg} %*\r\n`);
     if (/[^\x00-\x7f]/.test(nodePath)) warnings.push(`Node is installed at a path with non-ASCII characters (${nodePath}); Firefox may fail to start the native host. Install Node in a path with only ASCII characters if the add-on cannot connect.`);
-    if (!succeeds(() => bridgeAddress({ platform, appDir }))) fs.writeFileSync(path.join(appDir, PIPE_NAME_FILE), `\\\\.\\pipe\\claude-firefox-bridge-${randomBytes(16).toString("hex")}\n`);
+    if (!succeeds(() => bridgeAddress({ platform, appDir }))) fs.writeFileSync(path.join(appDir, PIPE_NAME_FILE), `${newPipeName(randomBytes(16).toString("hex"))}\n`);
     if (!succeeds(() => bridgeKey({ platform, appDir }))) fs.writeFileSync(path.join(appDir, PIPE_KEY_FILE), `${randomBytes(32).toString("hex")}\n`);
   } else {
     wrapperPath = path.join(appDir, "native-host");
-    fs.writeFileSync(wrapperPath, `#!/bin/sh\nexec ${quoteForSh(nodePath)} ${quoteForSh(hostScript)} "$@"\n`);
+    fs.writeFileSync(wrapperPath, `#!/bin/sh\nexec ${quoteForSh(nodePath)} ${quoteForSh(hostScript)} ${identityArg} "$@"\n`);
     fs.chmodSync(wrapperPath, 0o755);
   }
 
   fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
-  const manifest = { name: HOST_NAME, description: "Claude Code Bridge for Firefox", path: wrapperPath, type: "stdio", allowed_extensions: [EXTENSION_ID] };
+  const manifest = { name: HOST_NAME, description: IDENTITY.displayName, path: wrapperPath, type: "stdio", allowed_extensions: [EXTENSION_ID] };
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   if (platform === "win32") await run("reg", ["add", REGISTRY_KEY, "/ve", "/t", "REG_SZ", "/d", manifestPath, "/f"]);
 
-  fs.rmSync(path.join(appDir, "host"), { recursive: true, force: true });
-
-  const mcpArgs = [nodePath, cliScript, "mcp"];
+  const mcpName = IDENTITY.mcpName;
+  const mcpArgs = [nodePath, cliScript, "mcp", identityArg];
   // cmd.exe does not treat single quotes as quotes, and a Windows path cannot contain a double quote.
   const quote = platform === "win32" ? (arg) => `"${arg}"` : quoteForSh;
-  const claudeCommand = `claude mcp add --scope user ${MCP_NAME} -- ${quote(nodePath)} ${quote(cliScript)} mcp`;
+  const claudeCommand = `claude mcp add --scope user ${mcpName} -- ${quote(nodePath)} ${quote(cliScript)} mcp ${identityArg}`;
   const claudePath = claude ? findExecutable("claude", env, platform) : null;
   let claudeError;
   let claudeStatus = claude ? "not-found" : "skipped";
   if (claudePath) {
-    await run(claudePath, ["mcp", "remove", "--scope", "user", MCP_NAME]).catch(() => {});
+    await run(claudePath, ["mcp", "remove", "--scope", "user", mcpName]).catch(() => {});
     try {
-      await run(claudePath, ["mcp", "add", "--scope", "user", MCP_NAME, "--", ...mcpArgs]);
+      await run(claudePath, ["mcp", "add", "--scope", "user", mcpName, "--", ...mcpArgs]);
       claudeStatus = "registered";
     } catch (err) {
       claudeStatus = "failed";
@@ -147,7 +141,7 @@ export async function install({ homeDir = os.homedir(), platform = process.platf
     }
   }
 
-  return { appDir, pkgDir, manifestPath, wrapperPath, claudeStatus, claudeError, claudeCommand, warnings, mcpConfig: { mcpServers: { [MCP_NAME]: { command: nodePath, args: [cliScript, "mcp"] } } } };
+  return { appDir, installedDir, manifestPath, wrapperPath, claudeStatus, claudeError, claudeCommand, warnings, mcpConfig: { mcpServers: { [mcpName]: { command: nodePath, args: mcpArgs.slice(1) } } } };
 }
 
 export async function uninstall({ homeDir = os.homedir(), platform = process.platform, env = process.env, run = runCommand, claude = true } = {}) {
@@ -155,8 +149,9 @@ export async function uninstall({ homeDir = os.homedir(), platform = process.pla
   const appDir = appDirFor(homeDir, platform, env);
   const removed = [];
   const failed = [];
+  const mcpName = IDENTITY.mcpName;
   const claudePath = claude ? findExecutable("claude", env, platform) : null;
-  if (claudePath && (await run(claudePath, ["mcp", "remove", "--scope", "user", MCP_NAME]).then(() => true, () => false))) removed.push(`Claude Code MCP server "${MCP_NAME}"`);
+  if (claudePath && (await run(claudePath, ["mcp", "remove", "--scope", "user", mcpName]).then(() => true, () => false))) removed.push(`Claude Code MCP server "${mcpName}"`);
   if (platform === "win32" && (await run("reg", ["delete", REGISTRY_KEY, "/f"]).then(() => true, () => false))) removed.push(`registry key ${REGISTRY_KEY}`);
   const remove = (target, options) => {
     if (!fs.existsSync(target)) return;

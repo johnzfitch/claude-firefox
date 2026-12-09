@@ -6,7 +6,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { bridgeAddress, nativeManifestPath } from "../../host/src/paths.js";
+import { IDENTITIES, IDENTITY_FLAG } from "../../host/src/identity.js";
+import { install, uninstall } from "../../host/src/install.js";
+import { bridgeAddress, useIdentity } from "../../host/src/paths.js";
 import { startFixtures } from "./fixtures.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -16,6 +18,22 @@ const DEFAULT_FIREFOX = {
 };
 const FIREFOX = process.env.FIREFOX_BIN ?? DEFAULT_FIREFOX[process.platform];
 const BIDI_TIMEOUT_MS = 30_000;
+// The suite installs and loads its own identity, so it never touches the release bridge serving your everyday Firefox.
+const TEST = IDENTITIES.test;
+useIdentity(TEST);
+
+// A copy of the add-on with the test ID, name and native host name.
+function buildTestExtension() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-firefox-e2e-extension-"));
+  fs.cpSync(path.join(ROOT, "extension"), dir, { recursive: true });
+  const manifestPath = path.join(dir, "manifest.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  manifest.name = TEST.displayName;
+  manifest.browser_specific_settings.gecko.id = TEST.extensionId;
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  fs.writeFileSync(path.join(dir, "background", "identity.js"), `export const HOST_NAME = ${JSON.stringify(TEST.hostName)};\n`);
+  return dir;
+}
 
 export const textOf = (result) => result.content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
 export const imagesOf = (result) => result.content.filter((b) => b.type === "image");
@@ -180,10 +198,11 @@ async function stopWebExt(webExt, graceMs) {
 }
 
 export async function startHarness() {
-  if (!FIREFOX) throw new Error("Set FIREFOX_BIN to your Firefox Developer Edition binary.");
-  if (!fs.existsSync(nativeManifestPath())) throw new Error("Native host manifest missing. Run `npm run install-host` first.");
+  if (!FIREFOX) throw new Error("Set FIREFOX_BIN to your Firefox binary (Developer Edition or Nightly).");
+  await install({ claude: false });
   const address = bridgeAddress();
-  if (await isLive(address)) throw new Error(`${address} is already served. Quit Firefox Developer Edition before running e2e.`);
+  if (await isLive(address)) throw new Error(`${address} is already served: another e2e run is still going.`);
+  const extensionDir = buildTestExtension();
   const fixtures = await startFixtures();
   // Without these, downloads land in the user's Downloads folder.
   const downloads = fs.mkdtempSync(path.join(os.tmpdir(), "claude-firefox-e2e-downloads-"));
@@ -192,7 +211,7 @@ export async function startHarness() {
   const bidiPort = await freePort();
   const webExt = spawn(process.execPath, [
     path.join(ROOT, "node_modules/web-ext/bin/web-ext.js"),
-    "run", "--source-dir", path.join(ROOT, "extension"), "--firefox", FIREFOX,
+    "run", "--source-dir", extensionDir, "--firefox", FIREFOX,
     "--no-reload", "--no-input", "--pref", "browser.tabs.groups.enabled=true", "--start-url", "about:blank",
     "--pref", "browser.download.folderList=2", "--pref", `browser.download.dir=${downloadDir}`, "--pref", "browser.download.alwaysOpenPanel=false",
     // A new profile fetches its media plugins about 20 s after startup and writes each archive in a single IOUtils call.
@@ -214,10 +233,13 @@ export async function startHarness() {
     await fixtures.close();
     fs.rmSync(downloads, { recursive: true, force: true });
     await waitFor(async () => !(await isLive(address)), 10_000, () => `${address} is still served after Firefox quit`);
+    fs.rmSync(extensionDir, { recursive: true, force: true });
+    const { failed } = await uninstall({ claude: false });
+    if (failed.length) throw new Error(`Could not remove the test bridge: ${failed.map((f) => `${f.path}: ${f.error}`).join("; ")}`);
   };
   const connect = async () => {
     const client = new Client({ name: "e2e", version: "0.0.0" });
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(ROOT, "host/src/cli.js"), "mcp"] }));
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(ROOT, "host/src/cli.js"), "mcp", `${IDENTITY_FLAG}${TEST.name}`] }));
     clients.push(client);
     return {
       call: (name, args = {}) => client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 }),

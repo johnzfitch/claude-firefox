@@ -1,24 +1,17 @@
 {
-  "name": "@llyfn/claude-in-firefox",
+  "name": "claude-firefox",
+  "private": true,
   "version": "0.4.0",
-  "description": "Drive Firefox from Claude Code and other MCP clients",
+  "description": "Drive Firefox from Claude Code: a hardened fork of llyfn/claude-in-firefox",
   "license": "MIT",
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/llyfn/claude-in-firefox.git"
+    "url": "git+https://github.com/johnzfitch/claude-firefox.git"
   },
-  "homepage": "https://github.com/llyfn/claude-in-firefox#readme",
+  "homepage": "https://github.com/johnzfitch/claude-firefox#readme",
   "bin": {
     "claude-firefox": "host/src/cli.js"
-  },
-  "files": [
-    "host/src",
-    "README.md",
-    "LICENSE"
-  ],
-  "publishConfig": {
-    "access": "public"
   },
   "engines": {
     "node": ">=20"

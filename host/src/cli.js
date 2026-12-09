@@ -1,9 +1,10 @@
 #!/usr/bin/env node
+import { identityFromArgs } from "./identity.js";
 import { install, uninstall } from "./install.js";
 import { runMcpServer } from "./mcp-server.js";
-import { PACKAGE_VERSION, isMain } from "./paths.js";
+import { IDENTITY, PACKAGE_VERSION, isMain, useIdentity } from "./paths.js";
 
-export const USAGE = `Usage: claude-firefox <command>
+export const USAGE = `Usage: claude-firefox <command> [--identity=release|test]
 
 Commands:
   install [--no-claude]    Install the bridge for Firefox and register it with Claude Code
@@ -11,42 +12,51 @@ Commands:
   mcp                      Run the MCP server on stdio (MCP clients start this)
 
 Options:
+  --identity=<name>        Which set of names to use: release (default) or test, which the e2e suite uses
   --version                Print the version
   --help                   Print this help`;
 
 export function parseArgs(argv) {
-  const [command, ...rest] = argv;
-  if (command === "--help" && rest.length === 0) return { command: "help" };
-  if (command === "--version" && rest.length === 0) return { command: "version" };
-  if (command === "mcp" && rest.length === 0) return { command };
-  if ((command === "install" || command === "uninstall") && rest.every((arg) => arg === "--no-claude")) return { command, claude: !rest.includes("--no-claude") };
+  let identity;
+  let rest;
+  try {
+    ({ identity, rest } = identityFromArgs(argv));
+  } catch {
+    return { command: "usage-error" };
+  }
+  const [command, ...flags] = rest;
+  if (command === "--help" && flags.length === 0) return { command: "help", identity };
+  if (command === "--version" && flags.length === 0) return { command: "version", identity };
+  if (command === "mcp" && flags.length === 0) return { command, identity };
+  if ((command === "install" || command === "uninstall") && flags.every((arg) => arg === "--no-claude")) return { command, identity, claude: !flags.includes("--no-claude") };
   return { command: "usage-error" };
 }
 
 export function formatInstall({ appDir, manifestPath, claudeStatus, claudeError, claudeCommand, mcpConfig, warnings = [] }) {
+  const name = IDENTITY.mcpName;
   const claude = {
-    registered: 'Claude Code: registered the "firefox" MCP server.',
+    registered: `Claude Code: registered the "${name}" MCP server.`,
     "not-found": `Claude Code: \`claude\` was not found on PATH. Register the server with:\n  ${claudeCommand}`,
     skipped: `Claude Code: skipped (--no-claude). Register the server with:\n  ${claudeCommand}`,
-    failed: `Claude Code: registering the "firefox" MCP server failed (${claudeError}). Register it with:\n  ${claudeCommand}`,
+    failed: `Claude Code: registering the "${name}" MCP server failed (${claudeError}). Register it with:\n  ${claudeCommand}`,
   }[claudeStatus];
   return [
-    `Installed Claude Code Bridge for Firefox ${PACKAGE_VERSION}`,
+    `Installed ${IDENTITY.displayName} ${PACKAGE_VERSION}`,
     `  App directory:     ${appDir}`,
     `  Native messaging:  ${manifestPath}`,
     ...warnings.map((warning) => `Warning: ${warning}`),
     "",
     claude,
     "",
-    "Other MCP clients (Claude Desktop and others): add this to their MCP configuration:",
+    "Other MCP clients: add this to their MCP configuration:",
     JSON.stringify(mcpConfig, null, 2),
     "",
-    "Install the Firefox add-on from https://addons.mozilla.org/firefox/addon/claude-code-bridge-for-firefox/ if you have not yet.",
+    "Then load the add-on: run `npm run build` and install the .zip from web-ext-artifacts/ in about:addons (needs xpinstall.signatures.required set to false).",
   ].join("\n");
 }
 
 export function formatUninstall({ removed, failed }) {
-  if (!removed.length && !failed.length) return "Nothing to remove: Claude Code Bridge for Firefox is not installed.";
+  if (!removed.length && !failed.length) return `Nothing to remove: ${IDENTITY.displayName} is not installed.`;
   return [
     ...(removed.length ? ["Removed:", ...removed.map((item) => `  ${item}`)] : []),
     ...(failed.length ? ["Could not remove:", ...failed.map(({ path, error }) => `  ${path}: ${error}`), "Close Firefox and run uninstall again."] : []),
@@ -55,6 +65,7 @@ export function formatUninstall({ removed, failed }) {
 
 async function main(argv) {
   const args = parseArgs(argv);
+  if (args.identity) useIdentity(args.identity);
   if (args.command === "help") console.log(USAGE);
   else if (args.command === "version") console.log(PACKAGE_VERSION);
   else if (args.command === "mcp") await runMcpServer();

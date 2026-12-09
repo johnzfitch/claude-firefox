@@ -7,6 +7,7 @@ import { createDispatcher } from "./dispatch.js";
 import { createLogStore, installLogListeners } from "./logs.js";
 import { connectNative } from "./native.js";
 import { createPresence } from "./presence.js";
+import { HOST_NAME } from "./identity.js";
 import { createSessions } from "./sessions.js";
 import { logTools } from "./tools/logs.js";
 import { pageTools } from "./tools/page.js";
@@ -62,4 +63,4 @@ const tools = {
 
 let native = null;
 const dispatch = createDispatcher({ tools, sessions, activity, control, dialogs, send: (msg) => native.send(msg) });
-native = connectNative({ api, name: "claude_firefox_bridge", onMessage: dispatch });
+native = connectNative({ api, name: HOST_NAME, onMessage: dispatch });

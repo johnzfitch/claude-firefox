@@ -3,7 +3,8 @@ import fsp from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { bridgeProof, encode, onMessages, splitForFirefox } from "./framing.js";
-import { bridgeAddress, bridgeKey, ensureSocketDir, isMain } from "./paths.js";
+import { identityFromArgs } from "./identity.js";
+import { bridgeAddress, bridgeKey, ensureSocketDir, isMain, useIdentity } from "./paths.js";
 
 export async function startNativeHost({ input, output, address, key = null, platform = process.platform }) {
   const unix = platform !== "win32";
@@ -79,6 +80,8 @@ async function claimSocketPath(socketPath) {
 
 if (isMain(import.meta.url)) {
   try {
+    // Firefox adds its own arguments (the manifest path and the add-on ID) after the wrapper's --identity flag.
+    useIdentity(identityFromArgs(process.argv.slice(2)).identity);
     const host = await startNativeHost({ input: process.stdin, output: process.stdout, address: bridgeAddress(), key: bridgeKey() });
     process.stdin.on("end", () => process.exit(0));
     process.on("SIGTERM", () => { host.close(); process.exit(0); });
