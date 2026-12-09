@@ -644,7 +644,7 @@ describe("toolbar panel", () => {
       await eventually(async () => assert.equal(await h.bidi.evaluate(panel, `document.querySelectorAll("li").length >= 2`), true));
       // Firefox accepted the Stop shortcut. Pressing it can't be automated: BiDi key presses don't reach Firefox's own shortcuts.
       const commands = await h.bidi.send("script.evaluate", { expression: "browser.commands.getAll().then((all) => JSON.stringify(all))", target: { context: panel }, awaitPromise: true });
-      assert.equal(JSON.parse(commands.result.value).find((c) => c.name === "stop-all")?.shortcut, "Ctrl+Shift+Period");
+      assert.equal(JSON.parse(commands.result.value).find((c) => c.name === "stop-all")?.shortcut, "Alt+Shift+Period");
       // A scripted click is not the user's.
       await h.bidi.evaluate(panel, `(() => { document.getElementById("stop-all").click(); return true; })()`);
       await new Promise((resolve) => setTimeout(resolve, 500));
