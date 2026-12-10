@@ -329,7 +329,8 @@ Built as designed above. The hand check in your daily Nightly is still to do: it
   - The closed-window test checks that its held `tabs_context` hears the window close.
   - The scripted-click test and the panel test each start `tabs_context` before the real click and get the tabs back, from the window and from the panel.
   - A new test waits out the limit: 20.2 s, then the waiting message, with the prompt still open.
-  - First full run: 66 of 70. The four failures were outside approval: a cross-origin frame click, a `browser_batch` screenshot whose scale came out as NaN, a session page that reported itself hidden, and a missing blocked-frame note. Together they look like the test Firefox's window being hidden for part of the run. All four passed on a rerun of just them (`.baseline/e2e-phase5a.txt`, `.baseline/e2e-phase5a-rerun.txt`).
+  - First full run: 66 of 70. The four failures were outside approval: a cross-origin frame click, a `browser_batch` screenshot whose scale came out as NaN, a session page that reported itself hidden, and a missing blocked-frame note. Together they look like the test Firefox's window being hidden for part of the run. Three of them ran before the approval tests, where 5a changes nothing but the path of a session already allowed. All four passed on a rerun of just them, and a second full run passed 70 of 70 (`.baseline/e2e-phase5a.txt`, `-rerun.txt`, `-full2.txt`).
+  - Timing to watch: a held `tabs_context` in three of these tests runs against the 20 s limit, while the harness's `answerApproval` can take up to about 22 s when the prompt is slow to get the focus. If CI ever shows the waiting message where the denied message or the tabs were expected, that is the cause.
 - **Not tested:** the "Stop all, then Allow" row, which follows from `control.run`'s Stop check after the wait, and the "Allow just before the 20 s are up" row.
 
 ## Phase 5b: reading pages for fewer tokens (medium)
@@ -620,7 +621,7 @@ Decided by you on 2026-12-10:
 
 Phases 0 → 1 → 2 are the minimum for safe daily use and are mostly small, well-tested changes. Phases 3 and 4 add the user-facing controls and are the bulk of the new code. Phase 5's hard part is optional. Phases 5a to 5d came out of daily use, and none blocks Phase 6, whose install is already done. Build them in this order:
 
-- **5a** (small) lets Claude hear your Allow without being told. It changes no limit.
+- **5a** (small, built as 1.1.0) lets Claude hear your Allow without being told. It changes no limit.
 - **5d** (small to medium) keeps links you click elsewhere out of Claude's window. It comes second because it closes a way for Claude to read a tab you never meant to hand over.
 - **5b** (medium) makes results cheaper to read and changes no limit.
 - **5c** (small to medium) adds a limit: the add-on refuses input to human checks. It comes last because it uses 5b's visibility rule.
