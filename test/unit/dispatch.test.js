@@ -127,7 +127,7 @@ test("tab changes are appended to results except tabs_context, which lists every
 test("Stop rejects the running and queued calls of the session with one result each", async () => {
   const stopped = new Set();
   const sessions = {
-    ownedTab: async (_s, tabId) => ({ id: tabId, active: true }),
+    ownedTab: async (_s, tabId) => ({ id: tabId, url: "https://example.test/", active: true }),
     activate: async () => {},
     tabChanges: async () => "",
     close: async () => {},
@@ -154,7 +154,7 @@ test("Stop rejects the running and queued calls of the session with one result e
 test("a call that Stop rejected leaves its dialog reports for the next call", async () => {
   const stopped = new Set();
   const sessions = {
-    ownedTab: async (_s, tabId) => ({ id: tabId, active: true }),
+    ownedTab: async (_s, tabId) => ({ id: tabId, url: "https://example.test/", active: true }),
     activate: async () => {},
     tabChanges: async () => "",
     isStopped: async (id) => stopped.has(id),
@@ -231,6 +231,24 @@ test("a tab on a refused site takes only navigate and tabs_close, and the reason
   assert.deepEqual(ran, ["navigate", "tabs_close", "read_page"]);
   assert.equal(sent[0].isError, true);
   assert.equal(sent[0].content[0].text, "read_page: Claude can't use tab 5: bank.test is on your list of sites Claude may not use. Navigate it to another site or close it.");
+});
+
+test("a tab showing a page that isn't a web page takes only navigate and tabs_close", async () => {
+  const ran = [];
+  const tools = Object.fromEntries(["read_page", "computer", "read_console_messages", "navigate", "tabs_close"].map((name) => [name, { tabScoped: true, run: async () => { ran.push(name); return "ok"; } }]));
+  const sent = [];
+  const sites = { refusalFor: async () => null, take: () => [], forget() {} };
+  const urls = { 1: "data:text/html,<p>secret</p>", 2: "file:///C:/notes.txt", 3: "view-source:https://example.test/", 4: "about:config", 5: "blob:https://example.test/1", 6: "", 7: "about:blank", 8: "http://example.test/" };
+  const sessions = { ownedTab: async (_s, tabId) => ({ id: tabId, url: urls[tabId] }), activate: async () => {}, tabChanges: async () => "" };
+  const dispatch = createDispatcher({ tools, sessions, activity: { start() {}, end() {} }, control: { run: (_id, fn) => fn(new AbortController().signal) }, dialogs: { take: () => [] }, send: (m) => sent.push(m), ownOrigin: OWN, approval: ALLOW_ALL, sites });
+  for (const tabId of [1, 2, 3, 4, 5, 6]) for (const tool of ["read_page", "computer", "read_console_messages"]) await dispatch(call(tool, { tabId }));
+  assert.deepEqual(ran, []);
+  assert.ok(sent.every((m) => m.isError));
+  assert.equal(sent[0].content[0].text, "read_page: Claude can't use tab 1: it shows a data: page, and Claude can use only http and https pages. Navigate it to a web page or close it.");
+  assert.match(sent.at(-1).content[0].text, /its address could not be read/);
+  for (const tool of ["navigate", "tabs_close"]) await dispatch(call(tool, { tabId: 1 }));
+  for (const tabId of [7, 8]) await dispatch(call("read_page", { tabId }));
+  assert.deepEqual(ran, ["navigate", "tabs_close", "read_page", "read_page"]);
 });
 
 test("blocked loads are reported on the session's next call, once, and dropped when the session ends", async () => {

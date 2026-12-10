@@ -388,6 +388,37 @@ describe("console and network", () => {
     }
   });
 
+  test("a tab moved into the session can go back to a data: page, which Claude then can't use", async () => {
+    const { windowId } = JSON.parse(textOf(await h.call("tabs_context", {})).split("\n")[0]);
+    const { context: outside } = await h.bidi.send("browsingContext.create", { type: "window" });
+    const { context: addon } = await h.bidi.send("browsingContext.create", { type: "window" });
+    let tabId = null;
+    try {
+      // A page navigate refuses to open, put in the tab's history by the user.
+      await h.bidi.send("browsingContext.navigate", { context: outside, url: "data:text/html,<h1>data heading</h1><p>data secret</p>", wait: "complete" });
+      await h.bidi.send("browsingContext.navigate", { context: outside, url: `${h.fixtures.a}/basic.html?history`, wait: "complete" });
+      await h.bidi.send("browsingContext.navigate", { context: addon, url: h.bidi.addonPage(PANEL_PAGE), wait: "complete" });
+      const moved = await h.bidi.send("script.evaluate", {
+        expression: `browser.tabs.query({}).then(async (tabs) => { const tab = tabs.find((t) => t.url.includes("basic.html?history")); await browser.tabs.move(tab.id, { windowId: ${windowId}, index: -1 }); return tab.id; })`,
+        target: { context: addon },
+        awaitPromise: true,
+      });
+      tabId = moved.result.value;
+      assert.match(textOf(await h.call("navigate", { tabId, url: "back" })), /^Navigated to data:text\/html/);
+      for (const [tool, args] of [["get_page_text", {}], ["read_page", {}], ["find", { query: "heading" }], ["computer", { action: "screenshot" }], ["read_console_messages", {}]]) {
+        const result = await h.call(tool, { tabId, ...args });
+        assert.equal(result.isError, true, `${tool}: ${textOf(result)}`);
+        assert.match(textOf(result), /it shows a data: page, and Claude can use only http and https pages/);
+        assert.doesNotMatch(textOf(result), /data secret/);
+      }
+      assert.match(textOf(await h.call("navigate", { tabId, url: "forward" })), /basic\.html\?history/);
+      assert.equal((await h.call("get_page_text", { tabId })).isError, false);
+    } finally {
+      if (tabId != null) await h.call("tabs_close", { tabId }).catch(() => {});
+      for (const context of [outside, addon]) await h.bidi.send("browsingContext.close", { context }).catch(() => {});
+    }
+  });
+
   test("console output from a cross-origin frame's first script is kept", async () => {
     const tabId = await openTab(`/frame-early.html?b=${encodeURIComponent(h.fixtures.b)}`);
     try {
@@ -831,6 +862,28 @@ describe("toolbar panel", () => {
       await pressAll(panel, "Resume").catch(() => {});
       await h.bidi.send("browsingContext.close", { context: panel }).catch(() => {});
       await other.close();
+    }
+  });
+
+  test("the toolbar popup itself lists the sessions, ignores a scripted Stop all, and its Site settings link opens the settings page", async () => {
+    const panel = await openPanel();
+    const views = (expression) => h.bidi.send("script.evaluate", { expression, target: { context: panel }, awaitPromise: true }).then((r) => r.result.value);
+    // The add-on's own pages can reach the popup's page; WebDriver BiDi doesn't list it.
+    const inPopup = (code) => views(`(async () => { const popup = browser.extension.getViews({ type: "popup" })[0]; if (!popup) return "no popup"; return (${code})(popup); })()`);
+    const settingsOpen = async () => (await h.bidi.send("browsingContext.getTree", { maxDepth: 0 })).contexts.filter((c) => c.url.includes(SITES_PAGE)).map((c) => c.context);
+    const before = await settingsOpen();
+    try {
+      assert.equal(await views(`browser.browserAction.openPopup().then(() => "opened")`), "opened");
+      await eventually(async () => assert.equal(await inPopup(`(w) => w.document.querySelectorAll("#sessions li").length >= 1`), true));
+      await inPopup(`(w) => { w.document.getElementById("stop-all").click(); return true; }`);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal((await h.call("tabs_context", {})).isError, false);
+      assert.equal(await inPopup(`(w) => { w.document.getElementById("settings").click(); return true; }`), true);
+      await eventually(async () => assert.equal((await settingsOpen()).length, before.length + 1));
+      await eventually(async () => assert.equal(await inPopup(`(w) => w.location.href`), "no popup"));
+    } finally {
+      for (const context of await settingsOpen()) if (!before.includes(context)) await h.bidi.send("browsingContext.close", { context }).catch(() => {});
+      await h.bidi.send("browsingContext.close", { context: panel }).catch(() => {});
     }
   });
 });

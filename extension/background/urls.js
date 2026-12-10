@@ -8,17 +8,31 @@ export const BLANK = "about:blank";
 // address that doesn't parse is not quoted at all.
 const MAX_SCHEME_SHOWN = 32;
 
-export function webAddressError(url) {
+// The address's scheme as it may be shown, null for a web address or about:blank, and "" for one that doesn't parse.
+function otherScheme(url) {
   if (url === BLANK) return null;
   let parsed;
   try {
     parsed = new URL(url);
   } catch {
-    return "that is not a valid address";
+    return "";
   }
   if (WEB.has(parsed.protocol)) return null;
-  const scheme = parsed.protocol.length > MAX_SCHEME_SHOWN ? `${parsed.protocol.slice(0, MAX_SCHEME_SHOWN)}…` : parsed.protocol;
-  return `only http and https addresses can be opened, not ${scheme}`;
+  return parsed.protocol.length > MAX_SCHEME_SHOWN ? `${parsed.protocol.slice(0, MAX_SCHEME_SHOWN)}…` : parsed.protocol;
+}
+
+export function webAddressError(url) {
+  const scheme = otherScheme(url);
+  if (scheme == null) return null;
+  return scheme ? `only http and https addresses can be opened, not ${scheme}` : "that is not a valid address";
+}
+
+// Why Claude can't use a tab showing this address, or null. A tab can reach other pages than navigate opens: through back
+// and forward in a tab the user moved into Claude's window, or by being moved in while showing one.
+export function webPageError(url) {
+  const scheme = otherScheme(url);
+  if (scheme == null) return null;
+  return scheme ? `it shows a ${scheme} page, and Claude can use only http and https pages` : "its address could not be read";
 }
 
 export function assertWebAddress(url, action) {

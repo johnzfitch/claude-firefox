@@ -1,7 +1,8 @@
 import { STOPPED_MESSAGE } from "./control.js";
+import { webPageError } from "./urls.js";
 
 // ownOrigin is the add-on's own address prefix, as runtime.getURL("") gives it. Its pages hold the controls only the user may press.
-// Calls that a tab on a refused site still takes, so Claude can leave it.
+// Calls that a tab on a refused site, or on a page that isn't a web page, still takes, so Claude can leave it.
 const LEAVES = new Set(["navigate", "tabs_close"]);
 
 export function createDispatcher({ tools, sessions, activity, control, dialogs, send, ownOrigin, approval, sites }) {
@@ -34,6 +35,8 @@ export function createDispatcher({ tools, sessions, activity, control, dialogs, 
         // Firefox already keeps the add-on's scripts out of its own pages; this also covers the calls that need no script.
         if (String(tab.url ?? "").startsWith(ownOrigin)) throw new Error(`${tool}: tab ${tabId} shows one of this add-on's own pages, which Claude can't use. Use another tab.`);
         if (!LEAVES.has(tool)) {
+          const other = webPageError(String(tab.url ?? ""));
+          if (other) throw new Error(`${tool}: Claude can't use tab ${tabId}: ${other}. Navigate it to a web page or close it.`);
           const refused = await sites.refusalFor(tab);
           if (refused) throw new Error(`${tool}: Claude can't use tab ${tabId}: ${refused}. Navigate it to another site or close it.`);
         }

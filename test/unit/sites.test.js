@@ -16,10 +16,13 @@ test("an entry becomes the host name it stands for", () => {
     "bücher.de": "xn--bcher-kva.de",
     "127.0.0.1": "127.0.0.1",
     "[::1]": "[::1]",
+    "::1": "[::1]",
+    "2001:DB8::1": "[2001:db8::1]",
+    "example.com:8080": "example.com",
     localhost: "localhost",
   };
   for (const [input, host] of Object.entries(cases)) assert.equal(normalizeSite(input), host, input);
-  for (const input of ["", "   ", "two words", "ftp://example.com", "file:///etc/passwd", "moz-extension://x/y", "http://", "x".repeat(301)]) assert.throws(() => normalizeSite(input), Error, input);
+  for (const input of ["", "   ", "two words", "ftp://example.com", "file:///etc/passwd", "moz-extension://x/y", "http://", "http://::1", "::g", "1::2::3", "x".repeat(301)]) assert.throws(() => normalizeSite(input), Error, input);
 });
 
 test("a site covers itself and its subdomains, on a dot boundary, and an IP address only itself", () => {

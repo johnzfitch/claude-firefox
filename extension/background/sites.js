@@ -6,6 +6,7 @@ export const REFUSED_TITLE = "(a site Claude may not use)";
 const MODES = new Set(["block", "allow"]);
 const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 const MAX_INPUT = 300;
+const BARE_IPV6 = /^[0-9a-f]*:[0-9a-f]*:[0-9a-f:.]*$/i;
 
 // What the user typed, as the host name it stands for: "https://Example.com/path", "*.example.com" and "example.com." all
 // become "example.com". A site covers its subdomains, except an IP address, which is matched exactly. Throws with a
@@ -22,7 +23,13 @@ export function normalizeSite(input) {
   try {
     host = new URL(scheme ? text : `http://${text}`).hostname;
   } catch {
-    throw new Error("That isn't a site name or web address.");
+    // An IPv6 address typed without its brackets, such as ::1.
+    try {
+      if (scheme || !BARE_IPV6.test(text)) throw new Error();
+      host = new URL(`http://[${text}]`).hostname;
+    } catch {
+      throw new Error("That isn't a site name or web address.");
+    }
   }
   host = host.replace(/\.$/, "");
   if (!host) throw new Error("That isn't a site name or web address.");

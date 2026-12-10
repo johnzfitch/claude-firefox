@@ -192,8 +192,20 @@ async function connectBidi(port) {
         return found !== null;
       }, 10_000, () => "No session approval window opened");
       const button = allow ? "allow" : "deny";
-      // Allow is enabled a second after its window comes to the front.
-      await waitFor(async () => plain(await script("script.evaluate", { expression: `!document.getElementById("${button}").disabled`, target: { context } })), 10_000, () => `${button} never became enabled`);
+      // Allow is enabled a second after its window comes to the front, and disabled again when another window takes the
+      // focus. Another of this Firefox's windows sometimes does, so after two seconds the prompt's window is brought to the front,
+      // as the user would. The add-on's own rule is not relaxed.
+      const enabled = async () => plain(await script("script.evaluate", { expression: `!document.getElementById("${button}").disabled`, target: { context } }));
+      const state = () => script("script.evaluate", { expression: `JSON.stringify({ focused: document.hasFocus(), visibility: document.visibilityState })`, target: { context } }).then(plain, (err) => `state unreadable: ${err.message}`);
+      try {
+        await waitFor(enabled, 2_000, () => "");
+      } catch {
+        // BiDi's browsingContext.activate refuses the add-on's pages, so the page asks Firefox to focus its own window.
+        await script("script.evaluate", { expression: "browser.windows.getCurrent().then((win) => browser.windows.update(win.id, { focused: true })).then(() => true)", target: { context }, awaitPromise: true });
+        await waitFor(enabled, 10_000, () => `${button} never became enabled, even after its window was brought to the front`).catch(async (err) => {
+          throw new Error(`${err.message}: ${await state()}`);
+        });
+      }
       const fn = "(el) => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }";
       const id = (await send("browsingContext.locateNodes", { context, locator: { type: "css", value: `#${button}` } })).nodes[0].sharedId;
       const [x, y] = plain(await script("script.callFunction", { functionDeclaration: fn, arguments: [{ sharedId: id }], target: { context } }));
