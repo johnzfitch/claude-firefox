@@ -258,6 +258,16 @@ Departures from the plan:
 - **A third outcome.** The plan offered "no trace" or "keep upstream's behaviour". The spike result was your call, and you chose to keep the reliable design and remove its easy-to-find marks.
 - **The "Leave page?" report shrank** to `onbeforeunload` checks, since spotting `addEventListener` ones needed the replacement that pages could see.
 
+## Phase 5b: reading long pages for fewer tokens (small)
+
+Found while reading a Reddit thread of about 90 comments with `get_page_text`. It took roughly 5–6k tokens, and three things wasted tokens or made the page harder to follow:
+
+- **Nesting is lost.** Replies come out flat, so who answers whom has to be guessed from order. Indent each block by its depth in the page's nesting of lists and comment containers, so threads keep their shape.
+- **Rows of link-only controls.** Every comment ends with `permalinkembedsaveparentreportreply`, roughly 10–15% of the text. Drop runs of short links that hold no other text, or fold them into one marker.
+- **Re-reading after expanding.** Opening three collapsed threads meant reading the whole page again for about 3k characters of new text. Let `get_page_text` take a `ref` and return only that element's text.
+
+**Done when:** the same thread reads with its nesting visible and fewer tokens, with an end-to-end fixture that has nested replies and action rows, and the `ref` option tested.
+
 ## Phase 6: daily use and upkeep (small)
 
 - Install in your daily Nightly by the route chosen in decision 1. Register the MCP server with Claude Code at user scope, and check Claude Code passes the trailing `--identity=release` argument through (untested so far).
