@@ -472,6 +472,8 @@ Seen on 2026-12-10: during a 25 s `wait`, a tab Claude hadn't opened appeared in
 
 - It is moved to the window you used most recently that isn't a session's, and shown there: that window comes to the front with the tab selected, since you just clicked the link.
 - It is never Claude's, not even for the moment before the move. The tab is marked as not Claude's in the `onCreated` handler before anything is awaited.
+- **Where the mark is kept.** In memory it would be forgotten when the add-on reloads or updates, and a tab whose move had failed would become Claude's again. Keep it on the tab itself with `sessions.setTabValue`, as the session's ID is kept on its windows, and read it back when a session's windows are loaded. Marking a tab also clears its entry in `owners.js`, which caches each tab's owner.
+- **When the session ends,** its window stays open, as now (`sessions.close` only clears the title), so a marked tab left in it isn't closed.
 - Every "is this tab Claude's?" question goes through one function, `owns` in `sessions.js`, so the mark is checked there. That covers each place that asks:
   - `ownedTab`, which every tab call uses;
   - the tab list in `tabs_context` and the "Tabs changed" note;
@@ -492,6 +494,8 @@ Seen on 2026-12-10: during a 25 s `wait`, a tab Claude hadn't opened appeared in
 - **Zen.** A session there is a tab group in your own window, and a new tab outside the group is already not Claude's. Untested, like the rest of Zen.
 
 **A stopgap you can set today.** Firefox has a preference for where links from other programs open: `browser.link.open_newwindow.override.external`. It is defined in Firefox's source (`browser/app/profile/firefox.js`, read 2026-12-10) with a default of -1, meaning "use `browser.link.open_newwindow`". The values are 1 for the current tab, 2 for a new window and 3 for a new tab in the most recent window. Setting it to 2 in `about:config` should send each outside link to a new window of its own, never Claude's. I haven't tried it.
+
+**Existing tests.** Checked on 2026-12-10: no end-to-end test relies on an unopened tab in Claude's window being Claude's. The tests that hand Claude a tab move it in with `tabs.move`, which is the handover that stays. One helper, the toolbar-panel tests' `openPanel`, opens a tab through WebDriver BiDi with no window named; if that tab lands in a session's window it will now be moved out, which those tests don't mind, but check it in the first run.
 
 The bridge doesn't change, so only the add-on needs reinstalling. The README's "Where data goes" and tab-handover lines change.
 
@@ -564,7 +568,7 @@ Decided by you on 2026-12-10:
 
 - **Zen stays untested.** The README's Zen section now opens by saying nothing the fork added has been run there.
 - **Versions are tagged.** `v1.0.0` is on `a112438`, the commit the installed 1.0.0 build came from. It is the fork's only tag on GitHub; upstream's `v0.3.0` to `v0.4.0` exist only in the local clone.
-- **`.github/dependabot.yml` is deleted.** It was upstream's and wasn't running on the fork. Dependency updates are done by hand, reading the lockfile diff.
+- **`.github/dependabot.yml` is deleted.** It was upstream's, and the fork had no pull requests from it. Dependency updates are done by hand, reading the lockfile diff.
 - **The fork's `main` branch is removed.** It held upstream's code plus one commit, `594a689` ("Remove upstream's release workflow from this fork"), which `hardened` made unnecessary in Phase 1 by removing the same file. CI now runs on `hardened` only.
 
 ## What this will not fix
