@@ -271,11 +271,14 @@ Found while reading a Reddit thread of about 90 comments with `get_page_text`. I
 - **Long links in `find`.** Each Amazon result carries a link of about 250 characters, mostly tracking parameters, so twenty results cost about 2k tokens. Strip query strings and fragments from the links `find` shows.
 - **Loose `find` matching.** Words are scored one by one, so "Purchased before bought" matched twenty "Arrives before Christmas" labels. Rank exact phrase matches first.
 - **`find` lists hidden elements as if they were on screen.** On Google Flights, "Done button" returned four Done buttons, three of them inside closed popups, and the first one clicked did nothing. Leave out elements that are `display: none`, `visibility: hidden`, `inert` or inside `aria-hidden`, or mark them "(hidden)" and rank them last.
+- **Short names don't match in `find`.** On a Shopify product page, "L size" found nothing, while the size radio is named just "L". Score an exact match on the whole accessible name above everything else, however short.
+- **`read_page` with `filter: "interactive"` leaves out styled radios.** Shops hide the real size radios and show their labels, so the interactive list had no size control at all. Include a hidden input whose label is visible, listed under its label.
+- **Image-only pages.** Supreme's shop page has no text, so `get_page_text` returned nothing. When that happens, say how many links and images the page has and suggest `find` or `read_page`, instead of only "no text content".
 - **`scroll` ignores `scale`.** It always returns a full-size screenshot (`tools/computer.js` passes 1), about 1,450 tokens instead of 520 at 0.6.
 
 Measured on Amazon: searching, choosing among 52 listings, and changing the cart took about 20k tokens of tool output. These fixes should cut that by about a third.
 
-**Done when:** the Reddit thread reads with its nesting visible and fewer tokens; fixtures cover nested replies, action rows, repeated price text, a page without a main element, long links, and hidden duplicate buttons; the `ref` option and `scroll` scale are tested; and the Amazon run is measured again.
+**Done when:** the Reddit thread reads with its nesting visible and fewer tokens; fixtures cover nested replies, action rows, repeated price text, a page without a main element, long links, hidden duplicate buttons, single-letter size radios hidden behind labels, and an image-only page; the `ref` option and `scroll` scale are tested; and the Amazon run is measured again.
 
 ## Phase 5c: handing human checks to the user (small)
 
