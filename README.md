@@ -1,6 +1,6 @@
 # Claude Code Bridge (hardened fork)
 
-A fork of [llyfn/claude-in-firefox](https://github.com/llyfn/claude-in-firefox) that you build and install from source, with no automatic updates. So far it installs exactly the locked dependencies, narrows what Claude can reach (web addresses only, files only from folders you allow, one connection per live session), and adds controls only you can press: each session waits for you to allow it in Firefox, and a toolbar button stops every session (see [What this fork limits](#what-this-fork-limits) and [Safety](#safety)). A site blocklist is planned; [PLAN.md](PLAN.md) tracks what's done. The fork uses its own add-on ID, native host name, app directory and MCP server name (`claude-firefox`), so it never collides with an upstream install.
+A fork of [llyfn/claude-in-firefox](https://github.com/llyfn/claude-in-firefox) that you build and install from source, with no automatic updates. So far it installs exactly the locked dependencies, narrows what Claude can reach (web addresses only, files only from folders you allow, one connection per live session), and adds controls only you can press: each session waits for you to allow it in Firefox, and a toolbar button stops every session (see [What this fork limits](#what-this-fork-limits) and [Safety](#safety)). You can also list sites Claude may never use, or the only sites it may use; [PLAN.md](PLAN.md) tracks what's done. The fork uses its own add-on ID, native host name, app directory and MCP server name (`claude-firefox`), so it never collides with an upstream install.
 
 Let Claude Code drive your everyday Firefox: open tabs, click, type, read pages, fill forms, take screenshots, and read console and network logs.
 
@@ -102,6 +102,7 @@ Zen copies every tab into every window, so a session window would hold all of yo
 
 ## Update and uninstall
 
+- **Versions:** the fork numbers its own releases, starting at 1.0.0 (upstream was at 0.4.0 when it was forked). Each build meant for installing raises the version, so `about:addons` shows which one you have.
 - **Update:** nothing updates on its own. Fetch, read the changes, then `npm ci --ignore-scripts`, `npm run install-host`, and rebuild and reinstall the add-on as in [Quick start](#quick-start).
 - **Uninstall:** run `node host/src/cli.js uninstall` in the clone, then remove the add-on in `about:addons`. This removes the Claude Code entry, the Firefox registration and the bridge's files. `--no-claude` keeps the Claude Code entry.
 

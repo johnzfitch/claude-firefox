@@ -1,7 +1,7 @@
 {
   "name": "claude-firefox",
   "private": true,
-  "version": "0.4.0",
+  "version": "1.0.0",
   "description": "Drive Firefox from Claude Code: a hardened fork of llyfn/claude-in-firefox",
   "license": "MIT",
   "type": "module",
