@@ -93,6 +93,8 @@ Claude Code ──▶ claude-firefox mcp ──socket or pipe──▶ native ho
 
 ## Zen
 
+**Not run in this fork.** This section describes upstream's design for Zen, and the code for it is still here, but nothing the fork added (session approval, the toolbar panel, the site list) has been tried in Zen.
+
 Zen copies every tab into every window, so a session window would hold all of your tabs. In Zen, each session instead gets one tab in a "Claude · …" tab group at the end of your current window.
 
 - Claude can only touch tabs in its group, plus popups opened from them. Tabs it opens from its pages join the group. A tab you drag into the group becomes Claude's.

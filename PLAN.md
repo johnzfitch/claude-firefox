@@ -289,7 +289,7 @@ Other changes:
 - **Messages.** The waiting message names only the approval window. It should also name the toolbar button, which can answer since 2026-12-09. For other tools it says to call `tabs_context`, which waits for the answer.
 - **The bridge.** Only `tabs_context`'s description changes (`host/src/tools.js`): one sentence saying it can take up to 20 s while the session waits to be allowed. So the add-on and the bridge both need reinstalling. No time limit changes.
 - **What you're protected from is unchanged.** Nothing runs before Allow, and decisions are still kept in memory only. A program can keep a call pending while its prompt is open, which gains it nothing. Update the README's "You allow each session" paragraph.
-- **Version:** 1.1.0.
+- **Version:** the next middle number (1.1.0 if this is built first).
 
 **Done when:**
 
@@ -320,7 +320,7 @@ How it gets built (written 2026-12-10, from the code):
   - The walk has to keep what `innerText` gives for free: nothing that isn't rendered (`display: none`, `visibility: hidden`), a line break at each block and `<br>`, separated table cells, and `<pre>` spacing.
   - Prefer reading `innerText` block by block over rebuilding those rules by hand. Settle which in this step.
   - Time it on the largest fixture: the background gives a page 25 s to answer (`background/content.js`).
-- **The version** becomes 1.2.0 when the phase is done. A build installed between groups raises the last number.
+- **The version** takes the next middle number when the phase is done. A build installed between groups raises the last number.
 - **Docs.** The README's tools table and the descriptions in `host/src/tools.js` change with each new argument.
 
 **`get_page_text`**
@@ -432,7 +432,7 @@ Where each rule goes (written 2026-12-10, from the code):
 
 **Asking for attention.** `windows.update(windowId, { drawAttention: true })` is the candidate. Check in Nightly on Windows that it flashes the taskbar button without raising the window, and what it does when the window already has the focus. "Once per page load" is kept by tab ID, and cleared when the tab's top frame commits a navigation or the tab closes. In Zen the session's window is your own window; that case is untested, like the rest of Zen (see Phase 6).
 
-**Order and version.** Build this after 5b, since it uses item 10's shared visibility rule. The bridge changes (`computer`'s description gains the `wait` behaviour), so both parts need reinstalling. Version 1.3.0.
+**Order and version.** Build this after 5b, since it uses item 10's shared visibility rule. The bridge changes (`computer`'s description gains the `wait` behaviour), so both parts need reinstalling. The version takes the next middle number.
 
 Limits to write into `SECURITY.md`:
 
@@ -449,9 +449,66 @@ Limits to write into `SECURITY.md`:
 - The pill's wording and the taskbar attention are seen in Nightly by hand.
 - `SECURITY.md` and the tool descriptions are updated, and the bridge is reinstalled.
 
+## Phase 5d: your links stay out of Claude's window (small to medium; build after 5a)
+
+Asked for on 2026-12-10. Firefox opens a link you click in another program as a new tab in the window it used most recently. When that is Claude's window, your link lands there, and every tab in a session's window is Claude's. So this is a privacy fix as well as a convenience.
+
+Seen on 2026-12-10: during a 25 s `wait`, a tab Claude hadn't opened appeared in the session's window, and its title and address reached Claude in the "Tabs changed" note. How it got there wasn't established.
+
+**Probe first, in Nightly.** Nothing below is settled until these are recorded in `.baseline/`:
+
+1. **Which window gets an outside link** in each of these states: just after Allow in the approval window; just after Allow in the toolbar panel; after you click in Claude's window; after you click back in your own. `sessions.js` already hands the focus back to your window after it opens Claude's, but only when your window had the focus just before, and I haven't checked what that leaves Firefox treating as most recent.
+2. **What `tabs.onCreated` reports** (address, opener, window, active) for each way a tab can appear in Claude's window:
+   - a link from another program;
+   - Ctrl+T;
+   - a reopened closed tab;
+   - a link dropped on the tab strip;
+   - a `target=_blank` link in a session page, with and without `noopener`;
+   - a popup window from a session page;
+   - the add-on's own `tabs.create`, for `tabs_create` and for a new-tab link Claude clicks.
+3. **Whether the test Firefox can be sent a real outside link**, by starting its binary a second time with the test profile and an address. A tab made with `tabs.create` takes Claude's own path and would prove nothing.
+
+**The rule.** A tab that appears in a session's window, and that neither the add-on nor a page in that session opened, is yours.
+
+- It is moved to the window you used most recently that isn't a session's, and shown there: that window comes to the front with the tab selected, since you just clicked the link.
+- It is never Claude's, not even for the moment before the move. The tab is marked as not Claude's in the `onCreated` handler before anything is awaited.
+- Every "is this tab Claude's?" question goes through one function, `owns` in `sessions.js`, so the mark is checked there. That covers each place that asks:
+  - `ownedTab`, which every tab call uses;
+  - the tab list in `tabs_context` and the "Tabs changed" note;
+  - `owners.js`, and through it the console and request logs, the site filter and the JSON change;
+  - `presence.js`, for the pill and the dialog answers;
+  - `adoptOpened`, so a tab opened from a marked tab isn't adopted either.
+- A tab you drag into Claude's window is still a deliberate handover, as the README says. That arrives as a different event (`onAttached`).
+- Tabs the add-on opens are known because it opens them. Tabs a session page opens are known by their opener, or for popup windows by `onCreatedNavigationTarget`, as now.
+
+**Second layer, if probe 1 shows a way:** keep Claude's window from becoming the most recent one whenever the add-on, not you, gave it the focus. It can't be the whole fix, because you may click into Claude's window yourself to watch.
+
+**Cases to settle while building:**
+
+- **Ctrl+T in Claude's window.** If probe 2 can't tell it from an outside link, the choice is yours: move every tab Claude didn't open (simple and safe; you hand Claude a tab by dragging it in), or leave those tabs with Claude as now. If they can be told apart, I'd move only the outside links.
+- **No window of yours is open.** The tab gets a new window of its own.
+- **Private windows.** A tab can't move between a private and a normal window. Use your most recent normal window, or a new one.
+- **The move fails.** The tab stays where it is and stays marked, so Claude can't use it and `tabs_context` doesn't list it.
+- **Zen.** A session there is a tab group in your own window, and a new tab outside the group is already not Claude's. Untested, like the rest of Zen.
+
+**A stopgap you can set today.** Firefox has a preference for where links from other programs open: `browser.link.open_newwindow.override.external`. It is defined in Firefox's source (`browser/app/profile/firefox.js`, read 2026-12-10) with a default of -1, meaning "use `browser.link.open_newwindow`". The values are 1 for the current tab, 2 for a new window and 3 for a new tab in the most recent window. Setting it to 2 in `about:config` should send each outside link to a new window of its own, never Claude's. I haven't tried it.
+
+The bridge doesn't change, so only the add-on needs reinstalling. The README's "Where data goes" and tab-handover lines change.
+
+**Done when:**
+
+- The three probes are recorded.
+- Unit tests show that a marked tab is refused by `ownedTab`, is missing from `tabs_context` and the "Tabs changed" note, has no logs kept and no site filtering, and that a tab it opens is not adopted. These fail on the current code.
+- End to end: an outside link sent to the test Firefox while Claude's window is the most recent ends up in the other window, and Claude's `tabs_context` never shows it. If probe 3 finds no way to send one, the test drives the same handler with a tab the harness opens through WebDriver BiDi, and the outside link is checked by hand.
+- A tab dragged into Claude's window is still Claude's; `tabs_create`, a new-tab link and a popup from a session page still join the session.
+- By hand in the daily Nightly: with Claude's window used last, a link clicked in another program opens in your window.
+- The full unit and end-to-end suites pass, and CI is green.
+
 ## Open items after Phase 5 (checked 2026-12-09, updated 2026-12-10)
 
-Phases 3, 4 and 5 each meet their "Done when" line; the tests named in their results exist and pass (after the fixes below, 382 unit tests with 371 passing and 11 skipped on Windows, and 69 of 69 end to end). Phases 5a, 5b and 5c are not built, apart from 5b's JSON change. What is still open in the built phases:
+Phases 3, 4 and 5 each meet their "Done when" line; the tests named in their results exist and pass (after the fixes below, 382 unit tests with 371 passing and 11 skipped on Windows, and 69 of 69 end to end). Phases 5a, 5b, 5c and 5d are not built, apart from 5b's JSON change. What is still open in the built phases:
+
+- **A current exposure, until 5d is built:** a link you click in another program can open in Claude's window, where Claude can read it. Seen on 2026-12-10. Phase 5d names a Firefox preference that should avoid it meanwhile.
 
 - **Phase 3**
   - The keyboard shortcut has no automated test: WebDriver BiDi key presses don't reach Firefox's shortcuts, and injecting keys at the OS level would act on whatever else is on screen. *Checked by hand 2026-12-10:* you confirmed it works in the daily Nightly. The toolbar popup itself now has an end-to-end test, except for trusted clicks in it, which BiDi can't reach.
@@ -482,11 +539,12 @@ Done:
 
 The routine for each build you install (written 2026-12-10):
 
-1. Raise the version in `extension/manifest.json`, `package.json` and the two entries at the top of `package-lock.json`. A finished phase raises the middle number (5a makes 1.1.0); a fix in between raises the last. A small script for the three files is worth adding with 5a.
+1. Raise the version in `extension/manifest.json`, `package.json` and the two entries at the top of `package-lock.json`. A finished phase raises the middle number (the first one makes 1.1.0); a fix in between raises the last. A small script for the three files is worth adding with 5a.
 2. Run `npm test`, `npm run lint` and the full end-to-end suite in Nightly. Push, and wait for CI.
 3. Run `npm run build`, then `npm run install-host`, so the bridge and the add-on carry the same version.
 4. Install the `.zip` in `about:addons`. Reconnect `claude-firefox` in Claude Code with `/mcp`, or start a new session, and allow the session in Firefox.
 5. Check that `about:addons` shows the new version, that the installed bridge prints it with `--version`, and that one browser call works.
+6. Tag the commit the build came from as `v` plus the version, and push that one tag (`git push origin v1.1.0`, never `--tags`, which would also push upstream's tags).
 
 Upkeep:
 
@@ -500,15 +558,14 @@ Upkeep:
 - **`SECURITY.md`** already lists what the fork does and does not protect against ("Known limitations"), so no separate notes file is needed. Read it through against the code once 5c is built, since 5a and 5c both change it.
 - **README and CONTRIBUTING lines to check against the code** (not yet checked):
   - "Reload open tabs after you disable, reload or update the add-on." Phase 5 made the new scripts clean up after the old build's, so this may no longer be needed.
-  - The Zen section is upstream's text, and nothing in the fork has been run in Zen.
   - CONTRIBUTING says development needs Node 22.22 or newer. Everything here ran on Node 24, as does CI.
 
-Yours to decide (nothing is waiting on these):
+Decided by you on 2026-12-10:
 
-- **Zen.** Test the fork there, or say in the README that it is untested in Zen. Approval, the toolbar panel and 5c's request for attention all behave differently when a session lives in your own window.
-- **A `v1.0.0` tag.** The fork has only upstream's tags, `v0.3.0` to `v0.4.0`. A tag for each version would let a build be traced to its commit.
-- **`.github/dependabot.yml`** is upstream's: weekly npm and Actions updates. The fork had no pull requests on 2026-12-10, so it looks switched off. Either delete it, or switch it on and read each lockfile diff as above.
-- **The fork's `main` branch** still holds upstream's code; the default branch is `hardened`. Keep it as a copy of upstream, or remove it.
+- **Zen stays untested.** The README's Zen section now opens by saying nothing the fork added has been run there.
+- **Versions are tagged.** `v1.0.0` is on `a112438`, the commit the installed 1.0.0 build came from. It is the fork's only tag on GitHub; upstream's `v0.3.0` to `v0.4.0` exist only in the local clone.
+- **`.github/dependabot.yml` is deleted.** It was upstream's and wasn't running on the fork. Dependency updates are done by hand, reading the lockfile diff.
+- **The fork's `main` branch is removed.** It held upstream's code plus one commit, `594a689` ("Remove upstream's release workflow from this fork"), which `hardened` made unnecessary in Phase 1 by removing the same file. CI now runs on `hardened` only.
 
 ## What this will not fix
 
@@ -524,9 +581,10 @@ Yours to decide (nothing is waiting on these):
 
 ## Order and size
 
-Phases 0 → 1 → 2 are the minimum for safe daily use and are mostly small, well-tested changes. Phases 3 and 4 add the user-facing controls and are the bulk of the new code. Phase 5's hard part is optional. Phases 5a, 5b and 5c came out of daily use, and none blocks Phase 6, whose install is already done. Build them in that order:
+Phases 0 → 1 → 2 are the minimum for safe daily use and are mostly small, well-tested changes. Phases 3 and 4 add the user-facing controls and are the bulk of the new code. Phase 5's hard part is optional. Phases 5a to 5d came out of daily use, and none blocks Phase 6, whose install is already done. Build them in this order:
 
 - **5a** (small) lets Claude hear your Allow without being told. It changes no limit.
+- **5d** (small to medium) keeps links you click elsewhere out of Claude's window. It comes second because it closes a way for Claude to read a tab you never meant to hand over.
 - **5b** (medium) makes results cheaper to read and changes no limit.
 - **5c** (small to medium) adds a limit: the add-on refuses input to human checks. It comes last because it uses 5b's visibility rule.
 
