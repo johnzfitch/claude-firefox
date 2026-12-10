@@ -558,6 +558,7 @@ The bridge doesn't change, so only the add-on needs reinstalling. The README's "
   | A reopened closed tab | none | its old title; a `forward_back` navigation follows |
 
   So the add-on's own tabs look like a stranger's when they appear, and the title can't be used to tell them apart. Ctrl+T itself couldn't be pressed (BiDi can't), so it isn't known whether it can be told from an outside link.
+- **Hand check before installing 1.2.0** (daily Nightly with 1.1.0, 2026-12-10). Firefox had just restarted, and Claude's call with `createIfEmpty` opened a new session window (65). The user hadn't clicked into it. A link sent with `firefox.exe -osint -url https://example.com/?probe-5d-before-1` landed in that window as tab 4, and `tabs_context` listed it with its title and address. So a session window that has just opened can already be where outside links go, probably because the focus isn't handed back when the user's window wasn't focused (`openWindow` in `sessions.js`).
 - **Probe 1, which window gets an outside link: unanswered** for the states that matter. `windows.getLastFocused` follows the focus, including a click in Claude's window. The one link sent to the daily Nightly during this session, `https://example.com/?probe-5d-daily-1`, did not land in Claude's window. The rule below doesn't depend on probe 1, so the second layer waits.
 
 **What was built (version 1.2.0).**
