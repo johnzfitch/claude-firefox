@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { APPROVAL_PAGE, DENIED_MESSAGE, MAX_WAITING, TOO_MANY_MESSAGE, WAITING_MESSAGE, createApproval } from "../../extension/background/approval.js";
+import { APPROVAL_PAGE, DENIED_MESSAGE, ENDED_MESSAGE, MAX_HELD, MAX_WAITING, TOO_MANY_MESSAGE, WAIT_MS, WAITING_MESSAGE, createApproval } from "../../extension/background/approval.js";
 
 const ORIGIN = "moz-extension://0b0f6d2e-1111-4111-8111-000000000001/";
 const PAGE = `${ORIGIN}${APPROVAL_PAGE}`;
@@ -194,6 +194,110 @@ test("a prompt window that can't open denies the session and moves on", async ()
   await settle();
   assert.throws(() => approval.check(A), { message: DENIED_MESSAGE });
   assert.deepEqual(await approval.query(pageIn(created[0])), { tag: "Claude · b1b2" });
+});
+
+// The wait tests mock setTimeout, so they let promises settle with setImmediate instead.
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+// Starts a wait and records its outcome once it settles.
+function track(approval, sessionId) {
+  const tracked = { outcome: null };
+  tracked.done = approval.wait(sessionId).then((outcome) => { tracked.outcome = outcome; return outcome; });
+  return tracked;
+}
+
+test("a wait asks about a new session as check does, and resolves once the user allows in the window", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { api, created } = fakeApi();
+  const approval = createApproval({ api });
+  const waiting = track(approval, A);
+  await flush();
+  assert.equal(created.length, 1);
+  assert.equal(waiting.outcome, null);
+  assert.throws(() => approval.check(A), { message: WAITING_MESSAGE });
+  assert.equal(await approval.decide(pageIn(created[0]), true), true);
+  assert.equal(await waiting.done, "answered");
+  approval.check(A);
+  // An answered session's wait resolves at once.
+  assert.equal(await approval.wait(A), "answered");
+});
+
+test("a wait ends at once on Deny, on closing the window, and on an answer from the toolbar panel", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { api, created } = fakeApi();
+  const approval = createApproval({ api });
+  const C = "c1b2c3d4-3333-4333-8333-33333333abcd";
+  const [a, b, c] = [track(approval, A), track(approval, B), track(approval, C)];
+  await flush();
+  await approval.decide(pageIn(created[0]), false);
+  assert.equal(await a.done, "answered");
+  assert.throws(() => approval.check(A, { askNew: false }), { message: DENIED_MESSAGE });
+  await flush();
+  approval.windowRemoved(created[1].id);
+  assert.equal(await b.done, "answered");
+  assert.throws(() => approval.check(B), { message: DENIED_MESSAGE });
+  // C's prompt is the open one now; the panel allows it.
+  assert.equal(approval.answer(C, true), true);
+  assert.equal(await c.done, "answered");
+  approval.check(C);
+});
+
+test("a wait gives up after 20 s, leaving the session waiting and its prompt open", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { api, created, removed } = fakeApi();
+  const approval = createApproval({ api });
+  const waiting = track(approval, A);
+  await flush();
+  t.mock.timers.tick(WAIT_MS - 1);
+  await flush();
+  assert.equal(waiting.outcome, null);
+  t.mock.timers.tick(1);
+  assert.equal(await waiting.done, "timeout");
+  assert.throws(() => approval.check(A, { askNew: false }), { message: WAITING_MESSAGE });
+  assert.deepEqual(removed, []);
+  // The prompt still answers, and a new wait hears it.
+  const again = track(approval, A);
+  await approval.decide(pageIn(created[0]), true);
+  assert.equal(await again.done, "answered");
+  assert.equal(created.length, 1);
+});
+
+test("forgetting a session ends its waits as gone, and forgetAll ends every wait", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { api } = fakeApi();
+  const approval = createApproval({ api });
+  const a = track(approval, A);
+  approval.forget(A);
+  assert.equal(await a.done, "gone");
+  // After a wait, a session the add-on no longer knows isn't asked about again by the call that waited.
+  assert.throws(() => approval.check(A, { askNew: false }), { message: ENDED_MESSAGE });
+  assert.equal(approval.known().length, 0);
+  const [b1, b2, c] = [track(approval, B), track(approval, B), track(approval, A)];
+  approval.forgetAll();
+  assert.deepEqual(await Promise.all([b1.done, b2.done, c.done]), ["gone", "gone", "gone"]);
+  // Nothing fires later.
+  t.mock.timers.tick(WAIT_MS);
+  await flush();
+});
+
+test("at most a few calls of one session wait at once; another is told at once that it is still waiting", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { api, created } = fakeApi();
+  const approval = createApproval({ api });
+  const waits = Array.from({ length: MAX_HELD }, () => track(approval, A));
+  assert.equal(await approval.wait(A), "timeout");
+  await flush();
+  assert.deepEqual(waits.map((w) => w.outcome), Array(MAX_HELD).fill(null));
+  await approval.decide(pageIn(created[0]), true);
+  assert.deepEqual(await Promise.all(waits.map((w) => w.done)), Array(MAX_HELD).fill("answered"));
+});
+
+test("a wait for a new session is refused when too many sessions are waiting", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { api } = fakeApi();
+  const approval = createApproval({ api });
+  for (let i = 0; i < MAX_WAITING; i++) track(approval, `${i}0000000-1111-4111-8111-11111111abcd`);
+  assert.throws(() => approval.wait(B), { message: TOO_MANY_MESSAGE });
+  approval.forgetAll();
 });
 
 test("the add-on's pages can't be loaded or framed by web pages", () => {

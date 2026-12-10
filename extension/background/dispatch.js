@@ -1,3 +1,4 @@
+import { ENDED_MESSAGE } from "./approval.js";
 import { STOPPED_MESSAGE } from "./control.js";
 import { webPageError } from "./urls.js";
 
@@ -23,8 +24,12 @@ export function createDispatcher({ tools, sessions, activity, control, dialogs, 
   async function execute({ sessionId, tool, args = {} }) {
     const def = tools[tool];
     if (!def) throw new Error(`Unknown tool: ${tool}`);
+    // tabs_context, the call Claude makes first, waits for the user's answer so that Claude hears it without being told.
+    // The wait decides nothing: the synchronous check below does, right before the call runs.
+    const waits = tool === "tabs_context";
+    if (waits && (await approval.wait(sessionId)) === "gone") throw new Error(ENDED_MESSAGE);
     // Before control.run, whose Stop check loads the session's restored windows.
-    approval.check(sessionId);
+    approval.check(sessionId, { askNew: !waits });
     return control.run(sessionId, (signal) => {
       if (!def.tabScoped) return def.run({ sessionId, args, signal });
       const tabId = typeof args.tabId === "string" && /^\d+$/.test(args.tabId) ? Number(args.tabId) : args.tabId;

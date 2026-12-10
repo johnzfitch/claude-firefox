@@ -4,7 +4,7 @@ const point = (description) => ({ type: "array", items: { type: "number" }, minI
 export const TOOLS = [
   {
     name: "tabs_context",
-    description: "List the tabs in this session's Firefox window. Call this first in every conversation to learn which tab IDs you may use. Each Claude Code session gets its own window, and tabs outside it cannot be controlled. Pass createIfEmpty: true to open the window (with one blank tab) when this session has none yet. Later results end with a \"Tabs changed\" line when tabs open or close in the window.",
+    description: "List the tabs in this session's Firefox window. Call this first in every conversation to learn which tab IDs you may use. Each Claude Code session gets its own window, and tabs outside it cannot be controlled. Pass createIfEmpty: true to open the window (with one blank tab) when this session has none yet. Until the user has allowed this session in Firefox, this call waits up to 20 s for their answer. Later results end with a \"Tabs changed\" line when tabs open or close in the window.",
     inputSchema: { type: "object", properties: { createIfEmpty: { type: "boolean", description: "Open the session's window with a blank tab if this session has none yet." } } },
   },
   {

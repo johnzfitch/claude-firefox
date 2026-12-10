@@ -1,7 +1,7 @@
 {
   "name": "claude-firefox",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Drive Firefox from Claude Code: a hardened fork of llyfn/claude-in-firefox",
   "license": "MIT",
   "type": "module",
@@ -21,6 +21,7 @@
     "lint": "web-ext lint --source-dir extension",
     "build": "web-ext build --source-dir extension --overwrite-dest",
     "install-host": "node host/src/cli.js install",
+    "set-version": "node scripts/set-version.js",
     "e2e": "node --test --test-concurrency=1 test/e2e/*.test.js"
   },
   "dependencies": {

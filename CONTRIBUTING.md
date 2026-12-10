@@ -11,6 +11,7 @@ npm run lint                           # web-ext lint
 npm run e2e                            # drive a real Firefox
 npm run build                          # package the add-on into web-ext-artifacts/
 npm run install-host                   # install the bridge for everyday use
+npm run set-version -- 1.2.0           # set the version in the manifest, package.json and package-lock.json
 ```
 
 - **e2e** installs and removes its own *test* bridge and loads a test build of the add-on, each with its own ID, native host name, app directory and pipe name (see `host/src/identity.js`). It never touches the bridge serving your everyday Firefox. It starts a separate Firefox with a throwaway profile; set `FIREFOX_BIN` to Nightly or Developer Edition (on Windows it defaults to Developer Edition's usual path). That Firefox runs with `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`, which lets WebDriver BiDi reach the add-on's own pages, so the tests can press Allow and the toolbar panel's buttons with trusted input. The Stop shortcut can't be pressed that way (automated keys don't reach Firefox's own shortcuts), so check it by hand after changing it.

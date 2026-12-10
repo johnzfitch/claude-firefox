@@ -316,7 +316,8 @@ export async function startHarness() {
     clients.push(client);
     const call = (name, args = {}) => client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 });
     if (approve) {
-      const first = await call("tabs_context", {});
+      // tabs_create is refused at once while the session waits; tabs_context would wait for the answer.
+      const first = await call("tabs_create", {});
       if (!textOf(first).includes(WAITING_MESSAGE)) throw new Error(`A new session was not asked about: ${textOf(first)}`);
       await bidi.answerApproval(true);
     }

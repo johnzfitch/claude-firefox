@@ -3,21 +3,50 @@ import { tagOf } from "./sessions.js";
 export const APPROVAL_PAGE = "approve/approve.html";
 // More would let a program that keeps starting sessions bury the user in prompts.
 export const MAX_WAITING = 3;
-export const WAITING_MESSAGE = "This session is waiting for the user to allow it in Firefox, where a window asking them has opened. Ask the user to press Allow there, then call tabs_context again.";
+// How long tabs_context waits for the user's answer. The bridge gives up on a call after 30 s, so this leaves time to reply.
+export const WAIT_MS = 20_000;
+// tabs_context calls one session may have waiting at once.
+export const MAX_HELD = 4;
+export const WAITING_MESSAGE = "This session is waiting for the user to allow it in Firefox: a window asking them has opened, and the Claude button on Firefox's toolbar lists it too. Call tabs_context, which waits up to 20 s for their answer. If it is still waiting after three tries, ask the user to allow it.";
 export const DENIED_MESSAGE = "The user did not allow this session in Firefox. Don't use the browser in this session; ask the user how to continue. A new Claude Code session asks again.";
 export const TOO_MANY_MESSAGE = `${MAX_WAITING} sessions are already waiting for the user to allow them in Firefox. Ask the user to answer those first, then try again.`;
+export const ENDED_MESSAGE = "This session's connection ended before the user answered in Firefox.";
 
 // Every session must be allowed in Firefox, by a click only the user can make, before any of its calls run.
 // Decisions are kept in memory only: a session ID can be read from disk, so a decision must not outlive the connection it was made for.
-export function createApproval({ api }) {
+// waitMs is for tests.
+export function createApproval({ api, waitMs = WAIT_MS }) {
   const pageUrl = api.runtime.getURL(APPROVAL_PAGE);
   const state = new Map();
   const queue = [];
+  // sessionId → the tabs_context calls waiting for its answer, each { resolve, timer }.
+  const held = new Map();
   // The session whose prompt is open, or being opened.
   let prompt = null;
 
+  // Ends every wait for the session with outcome: "answered", or "gone" when the session is forgotten.
+  function release(sessionId, outcome) {
+    const waits = held.get(sessionId);
+    if (!waits) return;
+    held.delete(sessionId);
+    for (const wait of waits) {
+      clearTimeout(wait.timer);
+      wait.resolve(outcome);
+    }
+  }
+
   function settle(sessionId, decision) {
-    if (state.get(sessionId) === "waiting") state.set(sessionId, decision);
+    if (state.get(sessionId) !== "waiting") return;
+    state.set(sessionId, decision);
+    release(sessionId, "answered");
+  }
+
+  // Starts asking the user about a session the add-on hasn't seen. Throws when too many are waiting already.
+  function ask(sessionId) {
+    if ([...state.values()].filter((s) => s === "waiting").length >= MAX_WAITING) throw new Error(TOO_MANY_MESSAGE);
+    state.set(sessionId, "waiting");
+    queue.push(sessionId);
+    showNext();
   }
 
   function closePrompt() {
@@ -58,16 +87,35 @@ export function createApproval({ api }) {
     pageUrl,
 
     // Throws unless the session is allowed. Synchronous, so nothing can run between the check and the call.
-    check(sessionId) {
+    // A session the add-on hasn't seen is asked about, unless askNew is false, as after a wait: then it was forgotten meanwhile.
+    check(sessionId, { askNew = true } = {}) {
       const current = state.get(sessionId);
       if (current === "allowed") return;
       if (current === "denied") throw new Error(DENIED_MESSAGE);
       if (current === "waiting") throw new Error(WAITING_MESSAGE);
-      if ([...state.values()].filter((s) => s === "waiting").length >= MAX_WAITING) throw new Error(TOO_MANY_MESSAGE);
-      state.set(sessionId, "waiting");
-      queue.push(sessionId);
-      showNext();
+      if (!askNew) throw new Error(ENDED_MESSAGE);
+      ask(sessionId);
       throw new Error(WAITING_MESSAGE);
+    },
+
+    // For tabs_context: resolves once the user has answered, at once if they already have. A session the add-on hasn't seen is
+    // asked about first, as check does. Resolves to "answered", "timeout" after waitMs or when MAX_HELD calls already wait,
+    // or "gone" when the session is forgotten meanwhile. It decides nothing: the caller still runs check.
+    wait(sessionId) {
+      if (!state.has(sessionId)) ask(sessionId);
+      if (state.get(sessionId) !== "waiting") return Promise.resolve("answered");
+      const waits = held.get(sessionId) ?? new Set();
+      if (waits.size >= MAX_HELD) return Promise.resolve("timeout");
+      held.set(sessionId, waits);
+      return new Promise((resolve) => {
+        const wait = { resolve, timer: null };
+        wait.timer = setTimeout(() => {
+          waits.delete(wait);
+          if (waits.size === 0 && held.get(sessionId) === waits) held.delete(sessionId);
+          resolve("timeout");
+        }, waitMs);
+        waits.add(wait);
+      });
     },
 
     isAllowed: (sessionId) => state.get(sessionId) === "allowed",
@@ -112,6 +160,7 @@ export function createApproval({ api }) {
     },
 
     forget(sessionId) {
+      release(sessionId, "gone");
       state.delete(sessionId);
       const queued = queue.indexOf(sessionId);
       if (queued >= 0) queue.splice(queued, 1);
@@ -120,6 +169,7 @@ export function createApproval({ api }) {
 
     // When the native host goes away its replacement knows no session, so every session must be allowed again.
     forgetAll() {
+      for (const sessionId of [...held.keys()]) release(sessionId, "gone");
       state.clear();
       queue.length = 0;
       if (prompt) closePrompt();

@@ -743,12 +743,18 @@ describe("session approval", () => {
     assert.deepEqual(Object.keys(ARGS).sort(), TOOLS.map((t) => t.name).sort());
     const other = await h.connect({ approve: false });
     try {
+      // tabs_context waits for the answer, so it is started first and checked after Deny; every other tool is refused at once.
+      const held = other.call("tabs_context", ARGS.tabs_context);
       for (const [name, args] of Object.entries(ARGS)) {
+        if (name === "tabs_context") continue;
         const result = await other.call(name, args);
         assert.equal(result.isError, true, name);
         assert.ok(textOf(result).includes(WAITING_MESSAGE), `${name}: ${textOf(result)}`);
       }
       await h.bidi.answerApproval(false);
+      const answered = await held;
+      assert.equal(answered.isError, true);
+      assert.ok(textOf(answered).includes(DENIED_MESSAGE), `tabs_context held through Deny: ${textOf(answered)}`);
       for (const [name, args] of Object.entries(ARGS)) {
         const result = await other.call(name, args);
         assert.equal(result.isError, true, name);
@@ -763,14 +769,16 @@ describe("session approval", () => {
   test("closing the approval window without answering denies the session", async () => {
     const other = await h.connect({ approve: false });
     try {
-      assert.match(textOf(await other.call("tabs_context", { createIfEmpty: true })), /waiting for the user to allow it/);
+      // A tabs_context waiting for the answer hears that the window was closed.
+      const held = other.call("tabs_context", { createIfEmpty: true });
       let context = null;
       await eventually(async () => {
         context = (await h.bidi.send("browsingContext.getTree", { maxDepth: 0 })).contexts.find((c) => c.url.includes(APPROVAL_PAGE))?.context;
         assert.ok(context);
       });
       await h.bidi.send("browsingContext.close", { context });
-      await eventually(async () => assert.match(textOf(await other.call("tabs_context", { createIfEmpty: true })), /did not allow this session/));
+      assert.match(textOf(await held), /did not allow this session/);
+      assert.match(textOf(await other.call("tabs_context", { createIfEmpty: true })), /did not allow this session/);
     } finally {
       await other.close();
     }
@@ -779,7 +787,7 @@ describe("session approval", () => {
   test("a scripted click on Allow, even once it is enabled, doesn't allow the session", async () => {
     const other = await h.connect({ approve: false });
     try {
-      assert.ok(textOf(await other.call("tabs_context", {})).includes(WAITING_MESSAGE));
+      assert.ok(textOf(await other.call("tabs_create", {})).includes(WAITING_MESSAGE));
       let context = null;
       await eventually(async () => {
         context = (await h.bidi.send("browsingContext.getTree", { maxDepth: 0 })).contexts.find((c) => c.url.includes(APPROVAL_PAGE))?.context;
@@ -795,12 +803,32 @@ describe("session approval", () => {
       await h.bidi.evaluate(context, `(() => { const allow = document.getElementById("allow"); allow.click(); allow.dispatchEvent(new MouseEvent("click", { bubbles: true })); return true; })()`);
       await new Promise((resolve) => setTimeout(resolve, 500));
       assert.equal(await promptOpen(), true);
-      assert.ok(textOf(await other.call("tabs_context", {})).includes(WAITING_MESSAGE));
+      assert.ok(textOf(await other.call("tabs_create", {})).includes(WAITING_MESSAGE));
+      // A tabs_context started before the real click returns the tabs once Allow is pressed, with no second call.
+      const held = other.call("tabs_context", { createIfEmpty: true });
       await h.bidi.answerApproval(true);
-      assert.equal((await other.call("tabs_context", { createIfEmpty: true })).isError, false);
+      const opened = await held;
+      assert.equal(opened.isError, false, textOf(opened));
+      assert.ok(JSON.parse(textOf(opened).split("\n")[0]).availableTabs.length >= 1);
     } finally {
       await other.close();
     }
+  });
+
+  test("a tabs_context with no answer gives up after 20 s with the waiting message, and the prompt stays open", async () => {
+    const other = await h.connect({ approve: false });
+    try {
+      const started = Date.now();
+      const result = await other.call("tabs_context", {});
+      const took = Date.now() - started;
+      assert.ok(textOf(result).includes(WAITING_MESSAGE), textOf(result));
+      assert.ok(took >= 19_000 && took < 29_000, `tabs_context returned after ${took} ms`);
+      assert.equal(await promptOpen(), true);
+    } finally {
+      await other.close();
+    }
+    // The session's end closes its prompt.
+    await eventually(async () => assert.equal(await promptOpen(), false));
   });
 
   test("an allowed session's calls go through, and its prompt closes", async () => {
@@ -876,7 +904,7 @@ describe("toolbar panel", () => {
     const client = await h.connect({ approve: false });
     const promptOpen = async () => (await h.bidi.send("browsingContext.getTree", { maxDepth: 0 })).contexts.some((c) => c.url.includes(APPROVAL_PAGE));
     try {
-      assert.match(textOf(await client.call("tabs_context", {})), /waiting for the user/);
+      assert.match(textOf(await client.call("tabs_create", {})), /waiting for the user/);
       await eventually(async () => assert.equal(await promptOpen(), true));
       await eventually(async () => assert.equal(await h.bidi.evaluate(panel, `!!document.querySelector("button.allow")`), true));
       // The approval window took the focus; the user brings the panel back to the front.
@@ -884,10 +912,13 @@ describe("toolbar panel", () => {
       await eventually(async () => assert.equal(await h.bidi.evaluate(panel, `document.querySelector("button.allow").disabled`), false));
       await h.bidi.evaluate(panel, `(() => { document.querySelector("button.allow").click(); return true; })()`);
       await new Promise((resolve) => setTimeout(resolve, 500));
-      assert.match(textOf(await client.call("tabs_context", {})), /waiting for the user/);
+      assert.match(textOf(await client.call("tabs_create", {})), /waiting for the user/);
+      // A tabs_context started before the real click returns the tabs once Allow is pressed in the panel.
+      const held = client.call("tabs_context", { createIfEmpty: true });
       const center = await h.bidi.evaluate(panel, `(() => { const r = document.querySelector("button.allow").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
       await h.bidi.click(panel, center[0], center[1]);
-      await eventually(async () => assert.equal((await client.call("tabs_context", { createIfEmpty: true })).isError, false));
+      const opened = await held;
+      assert.equal(opened.isError, false, textOf(opened));
       await eventually(async () => assert.equal(await promptOpen(), false));
     } finally {
       await client.close();

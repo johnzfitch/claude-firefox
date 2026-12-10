@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { STOPPED_MESSAGE, createControl } from "../../extension/background/control.js";
+import { ENDED_MESSAGE, WAITING_MESSAGE, createApproval } from "../../extension/background/approval.js";
 import { createDialogLog } from "../../extension/background/dialogs.js";
 import { createDispatcher } from "../../extension/background/dispatch.js";
 import { createStops } from "../../extension/background/stops.js";
@@ -17,7 +18,7 @@ function setup(tools, ownedTab = async (_sessionId, tabId) => ({ id: tabId, url:
   return { dispatch: createDispatcher({ tools, sessions, activity, control: { run: (_id, fn) => fn(new AbortController().signal), close: async (id) => closed.push(id) }, dialogs, send: (m) => sent.push(m), ownOrigin: OWN, approval: ALLOW_ALL, sites: OPEN_SITES }), sent, closed, events, activated };
 }
 const OWN = "moz-extension://0b0f6d2e-1111-4111-8111-000000000001/";
-const ALLOW_ALL = { check() {}, isAllowed: () => true, forget() {} };
+const ALLOW_ALL = { check() {}, wait: async () => "answered", isAllowed: () => true, forget() {} };
 const OPEN_SITES = { refusalFor: async () => null, take: () => [], forget() {} };
 const call = (tool, args = {}, id = "1:1") => ({ type: "call", id, sessionId: "s", tool, args });
 
@@ -217,6 +218,73 @@ test("session_closed forgets the approval before anything else is awaited", asyn
   assert.equal(sent[0].isError, true);
   release();
   await closing;
+});
+
+// A real approval gate, whose prompt window opens at once and whose answers come from the toolbar panel.
+function gated({ waitMs } = {}) {
+  const created = [];
+  const api = {
+    runtime: { id: "addon@test", getURL: (p) => `${OWN}${p}` },
+    windows: { create: async () => { created.push(1); return { id: 100 * created.length, tabs: [{ id: 100 * created.length + 1 }] }; }, remove: async () => {} },
+  };
+  const approval = createApproval({ api, waitMs });
+  const sent = [];
+  const ran = [];
+  const tools = {
+    tabs_context: { tabScoped: false, run: async () => { ran.push("tabs_context"); return '{"availableTabs":[]}'; } },
+    tabs_create: { tabScoped: false, run: async () => { ran.push("tabs_create"); return "created"; } },
+  };
+  const control = { run: (_id, fn) => fn(new AbortController().signal), close: async () => {} };
+  const dispatch = createDispatcher({ tools, sessions: { tabChanges: async () => "" }, activity: {}, control, dialogs: {}, send: (m) => sent.push(m), ownOrigin: OWN, approval, sites: OPEN_SITES });
+  const reply = (id) => sent.find((m) => m.id === id);
+  return { approval, dispatch, sent, ran, created, reply };
+}
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test("tabs_context waits for the user's Allow and then runs, with no second call; other tools are refused meanwhile", async () => {
+  const { approval, dispatch, ran, reply } = gated();
+  const held = dispatch(call("tabs_context", {}, "1:1"));
+  await tick();
+  assert.equal(reply("1:1"), undefined);
+  await dispatch(call("tabs_create", {}, "1:2"));
+  assert.equal(reply("1:2").isError, true);
+  assert.equal(reply("1:2").content[0].text, WAITING_MESSAGE);
+  assert.equal(approval.answer("s", true), true);
+  await held;
+  assert.deepEqual([reply("1:1").isError, reply("1:1").content[0].text], [false, '{"availableTabs":[]}']);
+  assert.deepEqual(ran, ["tabs_context"]);
+});
+
+test("a held tabs_context gets the denied message when the user denies", async () => {
+  const { approval, dispatch, ran, reply } = gated();
+  const held = dispatch(call("tabs_context", {}, "1:1"));
+  await tick();
+  approval.answer("s", false);
+  await held;
+  assert.equal(reply("1:1").isError, true);
+  assert.match(reply("1:1").content[0].text, /did not allow this session/);
+  assert.deepEqual(ran, []);
+});
+
+test("when the wait runs out, tabs_context gets the waiting message and the session is still asked about", async () => {
+  const { approval, dispatch, ran, reply, created } = gated({ waitMs: 20 });
+  await dispatch(call("tabs_context", {}, "1:1"));
+  assert.equal(reply("1:1").content[0].text, WAITING_MESSAGE);
+  assert.deepEqual(approval.known(), [["s", "waiting"]]);
+  assert.deepEqual([ran, created.length], [[], 1]);
+});
+
+test("a session that ends while its tabs_context waits gets the ended message, and the same ID is asked about again", async () => {
+  const { dispatch, ran, reply, created } = gated();
+  const held = dispatch(call("tabs_context", {}, "1:1"));
+  await tick();
+  await dispatch({ type: "session_closed", sessionId: "s" });
+  await held;
+  assert.equal(reply("1:1").content[0].text, ENDED_MESSAGE);
+  await dispatch(call("tabs_create", {}, "1:2"));
+  assert.equal(reply("1:2").content[0].text, WAITING_MESSAGE);
+  await tick();
+  assert.deepEqual([ran, created.length], [[], 2]);
 });
 
 test("a tab on a refused site takes only navigate and tabs_close, and the reason reaches Claude", async () => {

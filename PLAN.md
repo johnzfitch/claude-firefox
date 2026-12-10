@@ -258,7 +258,7 @@ Departures from the plan:
 - **A third outcome.** The plan offered "no trace" or "keep upstream's behaviour". The spike result was your call, and you chose to keep the reliable design and remove its easy-to-find marks.
 - **The "Leave page?" report shrank** to `onbeforeunload` checks, since spotting `addEventListener` ones needed the replacement that pages could see.
 
-## Phase 5a: the first call waits for your answer (small; next to build)
+## Phase 5a: the first call waits for your answer (small)
 
 Asked for on 2026-12-10. Today a call from a session that is still waiting fails at once, and nothing tells Claude when you press Allow, so you have to say you've done it and Claude calls again. The bridge can't wake Claude: a tool result is the only thing Claude hears. So the call itself has to wait for your answer.
 
@@ -298,6 +298,39 @@ Other changes:
 - The existing tests that reach the waiting state by awaiting `tabs_context` are changed so none sits through a wait it doesn't mean to test. They either use a tool that still fails at once, such as `tabs_create`, or start `tabs_context` without awaiting it and check its result after the answer. In `test/e2e` these are the harness's `connect` (used by every test client), the every-tool test, the closed-window test, the scripted-click test and the panel test. The unit tests of `approval.js` and the dispatcher that go through `tabs_context` use the fake clock.
 - By hand in the daily Nightly: ask Claude to use the browser, press Allow in the panel, and Claude carries on without being told.
 - The full unit and end-to-end suites pass, and CI is green.
+
+### Result (built 2026-12-10, version 1.1.0)
+
+Built as designed above. The hand check in your daily Nightly is still to do: it needs the 1.1.0 add-on and bridge installed.
+
+- **The gate** (`extension/background/approval.js`).
+  - `wait(sessionId)` asks about a session it hasn't seen, exactly as `check` does, then holds the call until an answer, 20 s (`WAIT_MS`), or the session being forgotten.
+  - Every way of answering (the window's Allow and Deny, closing the window, the panel, a window that can't open) goes through one function, which ends the session's waits.
+  - At most four calls of a session wait (`MAX_HELD`); a fifth is told at once that the session is still waiting.
+- **The dispatcher** (`dispatch.js`). Only `tabs_context` waits, and the synchronous `check` still runs right before the call.
+  - *Departure:* a call whose session is forgotten while it waits now ends with its own message ("This session's connection ended before the user answered in Firefox."), not by falling through to `check`. Falling through would have asked about the ended session again and opened a new prompt for nobody. Nobody reads that message, since the connection is gone.
+  - The `check` after a wait also refuses, rather than asks, if the session is unknown by then.
+- **Messages and docs.**
+  - The waiting message names the toolbar button as well as the window. It says `tabs_context` waits up to 20 s, and to ask you after three tries.
+  - `tabs_context`'s description says it waits (`host/src/tools.js`), and the README's approval paragraph explains it.
+- **Version** 1.1.0. Set with the new `npm run set-version -- 1.1.0` (`scripts/set-version.js`). It changes only the four version fields, and a unit test checks that against copies of the real files.
+- **Unit tests:** 395 tests, 384 pass, 11 skipped on Windows. The new tests:
+  - The gate, with Node's fake clock: Allow from the window; Deny; closing the window; an answer from the panel; the 20 s limit, after which the prompt stays open and a later answer still reaches a new wait; forgetting one session and forgetting all; the fifth held call; the too-many refusal.
+  - The dispatcher, with a real gate: a held `tabs_context` returns the tabs after Allow with no second call while `tabs_create` is refused meanwhile; Deny; the time-out; a session ending mid-wait gets the ended message, and the same ID is asked about again.
+- **Breaking it on purpose.** The new tests were run against five broken versions, and each made at least one of them fail:
+  - an answer that doesn't end the waits (6 failed);
+  - forgetting that doesn't end them (2);
+  - no limit on held calls (1);
+  - a dispatcher that doesn't wait, as before (4);
+  - a forgotten session falling through to `check` (1).
+- **End to end in Nightly.**
+  - The harness's start-up and the scripted-click and panel tests now reach the waiting state with `tabs_create`, which is still refused at once.
+  - The every-tool test starts `tabs_context` first and checks after Deny that it got the denied message.
+  - The closed-window test checks that its held `tabs_context` hears the window close.
+  - The scripted-click test and the panel test each start `tabs_context` before the real click and get the tabs back, from the window and from the panel.
+  - A new test waits out the limit: 20.2 s, then the waiting message, with the prompt still open.
+  - First full run: 66 of 70. The four failures were outside approval: a cross-origin frame click, a `browser_batch` screenshot whose scale came out as NaN, a session page that reported itself hidden, and a missing blocked-frame note. Together they look like the test Firefox's window being hidden for part of the run. All four passed on a rerun of just them (`.baseline/e2e-phase5a.txt`, `.baseline/e2e-phase5a-rerun.txt`).
+- **Not tested:** the "Stop all, then Allow" row, which follows from `control.run`'s Stop check after the wait, and the "Allow just before the 20 s are up" row.
 
 ## Phase 5b: reading pages for fewer tokens (medium)
 
@@ -510,7 +543,7 @@ The bridge doesn't change, so only the add-on needs reinstalling. The README's "
 
 ## Open items after Phase 5 (checked 2026-12-09, updated 2026-12-10)
 
-Phases 3, 4 and 5 each meet their "Done when" line; the tests named in their results exist and pass (after the fixes below, 382 unit tests with 371 passing and 11 skipped on Windows, and 69 of 69 end to end). Phases 5a, 5b, 5c and 5d are not built, apart from 5b's JSON change. What is still open in the built phases:
+Phases 3, 4 and 5 each meet their "Done when" line; the tests named in their results exist and pass (after the fixes below, 382 unit tests with 371 passing and 11 skipped on Windows, and 69 of 69 end to end). Phase 5a is built (1.1.0); 5b, 5c and 5d are not, apart from 5b's JSON change. What is still open in the built phases:
 
 - **A current exposure, until 5d is built:** a link you click in another program can open in Claude's window, where Claude can read it. Seen on 2026-12-10. Phase 5d names a Firefox preference that should avoid it meanwhile.
 
@@ -543,7 +576,7 @@ Done:
 
 The routine for each build you install (written 2026-12-10):
 
-1. Raise the version in `extension/manifest.json`, `package.json` and the two entries at the top of `package-lock.json`. A finished phase raises the middle number (the first one makes 1.1.0); a fix in between raises the last. A small script for the three files is worth adding with 5a.
+1. Raise the version with `npm run set-version -- 1.2.0`, which sets it in `extension/manifest.json`, `package.json` and the two entries at the top of `package-lock.json`, and changes nothing else (added with 5a, with a unit test). A finished phase raises the middle number; a fix in between raises the last.
 2. Run `npm test`, `npm run lint` and the full end-to-end suite in Nightly. Push, and wait for CI.
 3. Run `npm run build`, then `npm run install-host`, so the bridge and the add-on carry the same version.
 4. Install the `.zip` in `about:addons`. Reconnect `claude-firefox` in Claude Code with `/mcp`, or start a new session, and allow the session in Firefox.
