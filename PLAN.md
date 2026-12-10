@@ -265,7 +265,7 @@ Asked for on 2026-12-10. Today a call from a session that is still waiting fails
 The design below was decided on 2026-12-10 while writing this up, from the code. Say so if you want any of it changed.
 
 - **Only `tabs_context` waits.** It is the call the waiting message already asks for, and the one its description says to make first. Every other tool still fails at once, with a message that says to call `tabs_context`. If every call waited, the end-to-end test that checks every tool is refused for a session that isn't allowed would sit through one wait per tool, and one waiting call is enough for Claude to hear the answer.
-- **It waits at most 25 seconds.** The bridge gives up on a call after 30 s (`CALL_TIMEOUT_MS` in `host/src/mcp-server.js`), which is why Phase 3 said calls can't wait. Staying under that needs no change to the bridge's time limits, and doesn't depend on how long Claude Code lets a tool run, since 30 s calls already work today. When the 25 s run out, the call returns the waiting message, which then says to call `tabs_context` again to keep waiting, and to ask you after three tries.
+- **It waits at most 20 seconds.** The bridge gives up on a call after 30 s (`CALL_TIMEOUT_MS` in `host/src/mcp-server.js`), which is why Phase 3 said calls can't wait. Staying under that needs no change to the bridge's time limits. It leaves 10 s after a late Allow for the call to open the window and reply. Claude Code accepts a call this long: a 25 s `computer` `wait` returned normally through it on 2026-12-10. When the 20 s run out, the call returns the waiting message, which then says to call `tabs_context` again to keep waiting, and to ask you after three tries, about a minute.
 - **The check stays where it is.** `approval.check` is synchronous on purpose, so nothing can run between the check and the call. The dispatcher first awaits the answer (for `tabs_context` only), then runs the same synchronous check as now, then goes on to `control.run`. The wait decides nothing by itself. Registering the session and opening the prompt happen as they do now.
 
 What a held `tabs_context` returns in each case:
@@ -274,9 +274,10 @@ What a held `tabs_context` returns in each case:
 |---|---|
 | You press Allow, in the window or the toolbar panel | Runs as normal and returns the tabs, opening the session's window if asked to |
 | You press Deny in either place, or close the approval window | Fails at once with the denied message |
-| 25 s pass with no answer | Fails with the waiting message. The session stays waiting and its prompt stays open |
+| You press Allow just before the 20 s are up | Runs as normal, with at least 10 s left before the bridge's limit. If that still runs out, the bridge reports a time-out, the session stays allowed, and the next `tabs_context` returns the tabs |
+| 20 s pass with no answer | Fails with the waiting message. The session stays waiting and its prompt stays open |
 | *Stop all*, then Allow | Fails with the Stop message, like any call from a stopped session |
-| *Stop all* and no answer | Keeps waiting until the 25 s run out. Stop on a waiting session changes only the stored Stop, as now |
+| *Stop all* and no answer | Keeps waiting until the 20 s run out. Stop on a waiting session changes only the stored Stop, as now |
 | The session's connection ends, or the native host disconnects | Ends, and its timer is cleared. Nobody is left to read a reply |
 | A second `tabs_context` from the same session | Waits too and gets the same answer. At most four wait per session; a fifth gets the waiting message at once |
 | Any other tool from the session | Fails at once, as now |
@@ -286,14 +287,15 @@ What a held `tabs_context` returns in each case:
 Other changes:
 
 - **Messages.** The waiting message names only the approval window. It should also name the toolbar button, which can answer since 2026-12-09. For other tools it says to call `tabs_context`, which waits for the answer.
-- **The bridge.** Only `tabs_context`'s description changes (`host/src/tools.js`): one sentence saying it can take up to 25 s while the session waits to be allowed. So the add-on and the bridge both need reinstalling. No time limit changes.
+- **The bridge.** Only `tabs_context`'s description changes (`host/src/tools.js`): one sentence saying it can take up to 20 s while the session waits to be allowed. So the add-on and the bridge both need reinstalling. No time limit changes.
 - **What you're protected from is unchanged.** Nothing runs before Allow, and decisions are still kept in memory only. A program can keep a call pending while its prompt is open, which gains it nothing. Update the README's "You allow each session" paragraph.
 - **Version:** 1.1.0.
 
 **Done when:**
 
-- Unit tests, with a fake clock: the wait ends on Allow and on Deny from the window, on an answer from the panel, when the window is closed, when the session is forgotten, when every session is forgotten, and after 25 s. A fifth waiting call is refused at once. In the dispatcher, a held `tabs_context` returns the tabs after Allow with no second call, other tools fail at once, and a session forgotten during the wait is asked about again.
-- End to end: a `tabs_context` started before the click returns the tabs once Allow is clicked. Deny returns the denied message at once. One test waits out the 25 s and gets the waiting message. The every-tool test leaves `tabs_context` to these tests, so it stays fast.
+- Unit tests, with a fake clock: the wait ends on Allow and on Deny from the window, on an answer from the panel, when the window is closed, when the session is forgotten, when every session is forgotten, and after 20 s. A fifth waiting call is refused at once. In the dispatcher, a held `tabs_context` returns the tabs after Allow with no second call, other tools fail at once, and a session forgotten during the wait is asked about again.
+- End to end: a `tabs_context` started before the click returns the tabs once Allow is clicked. Deny returns the denied message at once. One test waits out the 20 s and gets the waiting message.
+- The existing tests that reach the waiting state by awaiting `tabs_context` are changed so none sits through a wait it doesn't mean to test. They either use a tool that still fails at once, such as `tabs_create`, or start `tabs_context` without awaiting it and check its result after the answer. In `test/e2e` these are the harness's `connect` (used by every test client), the every-tool test, the closed-window test, the scripted-click test and the panel test. The unit tests of `approval.js` and the dispatcher that go through `tabs_context` use the fake clock.
 - By hand in the daily Nightly: ask Claude to use the browser, press Allow in the panel, and Claude carries on without being told.
 - The full unit and end-to-end suites pass, and CI is green.
 
@@ -345,7 +347,10 @@ How it gets built (written 2026-12-10, from the code):
 8. **Long links.** Each Amazon result carried a link of about 250 characters, mostly tracking parameters, so twenty results cost about 2k tokens. Show at most about 100 characters: the origin and path, and the query only when the whole link fits. Don't drop queries outright, since some sites name the page there (`watch?v=…`) and Claude navigates by these links. The full link stays available from `read_page` with the ref. `find` and `read_page` print elements with the same function (`renderNode` in `background/tree.js`), so shorten in `formatFind` only.
 9. **Ranking.** Words are scored one at a time, so "Purchased before bought" matched twenty "Arrives before Christmas" labels, and "L size" missed a radio named just "L". Rank in this order: the query equals the element's whole name, however short; the name contains the query as a phrase; the name has every word; the name has some words. Drop the last group when a better one has results. Checked against the code and the two examples on 2026-12-10, that order needs four more rules:
    - **Whole words.** Today a query word matches anywhere inside a name (`name.includes`), so "l" matches every name containing that letter. Match whole words.
-   - **Role words.** A query such as "Done button" names the role as well as the name. Take role words out of the query before comparing names, and match them against the element's role, as the word list in `background/tree.js` does now. A matching role decides ties; it isn't a group of its own. "Done button" then equals the name "Done" and lands in the first group.
+   - **Role words.** A query such as "Done button" names the role as well as the name. The word list in `background/tree.js` already ties words to roles, but many of them are also ordinary name words ("search", "box", "menu", "check", "title", "link"), so they can't simply be taken out of the query. A query word is set aside for an element only when it names that element's role and is not a word of its name. A word set aside decides ties; it isn't a group of its own. Worked through:
+     - "Done button" against a button named "Done": "button" is set aside, the rest equals the name, first group.
+     - "search box" against a textbox or a searchbox named "Search": "box" is set aside and "search" is kept, since it is in the name. First group for both.
+     - "Menu" against a button named "Menu": nothing is set aside, and it equals the name.
    - **Ties inside a group** go to a matching role first, then to the larger share of the name's words that the query has, then to interactive elements, then to page order. For "L size", a radio named "L" has all of its words in the query and comes before "Size guide", which has half.
    - **When only the last group has results,** return them with a line saying no element had all the words. That is the "Arrives before Christmas" case when nothing better is on the page.
    - The placeholder, link, type and value still count, below the name, as now.
@@ -375,7 +380,7 @@ Measured on Amazon: searching, choosing among 52 listings and changing the cart 
 **Done when:**
 
 - Step zero's walk returns the same text as the `innerText` read on every fixture, checked by a test that is kept.
-- Every numbered item has a fixture and a test. For items 1 to 8 and 12, the character count before and after is recorded here. For items 9 to 11, the test shows the right element listed first, and hidden ones marked and last. Item 9's test includes "Done button", "L size" and the "Arrives before Christmas" case.
+- Every numbered item has a fixture and a test. For items 1 to 8 and 12, the character count before and after is recorded here. For items 9 to 11, the test shows the right element listed first, and hidden ones marked and last. Item 9's test includes "Done button", "search box", "Menu", "L size" and the "Arrives before Christmas" case.
 - A page with frames ends with the frames line, and a frame's `ref_id` returns that frame's text.
 - The three open JSON points are settled: JSON Lines checked, the listener returns at once for other types, and the moved-tab error is worded.
 - The Shopify feed read through a selection costs about 1.5k tokens.
