@@ -258,6 +258,45 @@ Departures from the plan:
 - **A third outcome.** The plan offered "no trace" or "keep upstream's behaviour". The spike result was your call, and you chose to keep the reliable design and remove its easy-to-find marks.
 - **The "Leave page?" report shrank** to `onbeforeunload` checks, since spotting `addEventListener` ones needed the replacement that pages could see.
 
+## Phase 5a: the first call waits for your answer (small; next to build)
+
+Asked for on 2026-12-10. Today a call from a session that is still waiting fails at once, and nothing tells Claude when you press Allow, so you have to say you've done it and Claude calls again. The bridge can't wake Claude: a tool result is the only thing Claude hears. So the call itself has to wait for your answer.
+
+The design below was decided on 2026-12-10 while writing this up, from the code. Say so if you want any of it changed.
+
+- **Only `tabs_context` waits.** It is the call the waiting message already asks for, and the one its description says to make first. Every other tool still fails at once, with a message that says to call `tabs_context`. If every call waited, the end-to-end test that checks every tool is refused for a session that isn't allowed would sit through one wait per tool, and one waiting call is enough for Claude to hear the answer.
+- **It waits at most 25 seconds.** The bridge gives up on a call after 30 s (`CALL_TIMEOUT_MS` in `host/src/mcp-server.js`), which is why Phase 3 said calls can't wait. Staying under that needs no change to the bridge's time limits, and doesn't depend on how long Claude Code lets a tool run, since 30 s calls already work today. When the 25 s run out, the call returns the waiting message, which then says to call `tabs_context` again to keep waiting, and to ask you after three tries.
+- **The check stays where it is.** `approval.check` is synchronous on purpose, so nothing can run between the check and the call. The dispatcher first awaits the answer (for `tabs_context` only), then runs the same synchronous check as now, then goes on to `control.run`. The wait decides nothing by itself. Registering the session and opening the prompt happen as they do now.
+
+What a held `tabs_context` returns in each case:
+
+| What happens while it waits | The held call |
+|---|---|
+| You press Allow, in the window or the toolbar panel | Runs as normal and returns the tabs, opening the session's window if asked to |
+| You press Deny in either place, or close the approval window | Fails at once with the denied message |
+| 25 s pass with no answer | Fails with the waiting message. The session stays waiting and its prompt stays open |
+| *Stop all*, then Allow | Fails with the Stop message, like any call from a stopped session |
+| *Stop all* and no answer | Keeps waiting until the 25 s run out. Stop on a waiting session changes only the stored Stop, as now |
+| The session's connection ends, or the native host disconnects | Ends, and its timer is cleared. Nobody is left to read a reply |
+| A second `tabs_context` from the same session | Waits too and gets the same answer. At most four wait per session; a fifth gets the waiting message at once |
+| Any other tool from the session | Fails at once, as now |
+| A fourth session while three are waiting | Fails at once with the too-many message, as now |
+| A `browser_batch` whose step is `tabs_context` | That step waits as above; on a refusal the batch stops there. The bridge's 90 s limit for a batch covers one wait |
+
+Other changes:
+
+- **Messages.** The waiting message names only the approval window. It should also name the toolbar button, which can answer since 2026-12-09. For other tools it says to call `tabs_context`, which waits for the answer.
+- **The bridge.** Only `tabs_context`'s description changes (`host/src/tools.js`): one sentence saying it can take up to 25 s while the session waits to be allowed. So the add-on and the bridge both need reinstalling. No time limit changes.
+- **What you're protected from is unchanged.** Nothing runs before Allow, and decisions are still kept in memory only. A program can keep a call pending while its prompt is open, which gains it nothing. Update the README's "You allow each session" paragraph.
+- **Version:** 1.1.0.
+
+**Done when:**
+
+- Unit tests, with a fake clock: the wait ends on Allow and on Deny from the window, on an answer from the panel, when the window is closed, when the session is forgotten, when every session is forgotten, and after 25 s. A fifth waiting call is refused at once. In the dispatcher, a held `tabs_context` returns the tabs after Allow with no second call, other tools fail at once, and a session forgotten during the wait is asked about again.
+- End to end: a `tabs_context` started before the click returns the tabs once Allow is clicked. Deny returns the denied message at once. One test waits out the 25 s and gets the waiting message. The every-tool test leaves `tabs_context` to these tests, so it stays fast.
+- By hand in the daily Nightly: ask Claude to use the browser, press Allow in the panel, and Claude carries on without being told.
+- The full unit and end-to-end suites pass, and CI is green.
+
 ## Phase 5b: reading pages for fewer tokens (medium)
 
 Found by using the add-on on Reddit, Amazon, Google Flights and two Shopify stores (Supreme, Eric Emanuel) on 2026-12-09. This phase changes how results are worded and which already-readable part of a page comes back. It doesn't change what Claude may reach.
@@ -269,21 +308,48 @@ Rules for every item:
 - **Each item lands with a fixture** modelled on the page that showed the problem, and a before-and-after character count on it.
 - **The bridge changes** (`host/src/tools.js`: new arguments and descriptions), so the add-on and the bridge both need reinstalling.
 
+How it gets built (written 2026-12-10, from the code):
+
+- **Three groups, each pushed and run through CI by itself.**
+  1. Items 8 to 12 (`find`, `read_page`, `computer`). They touch `background/tree.js`, `content/tree.js` and `tools/computer.js` and don't depend on the rest.
+  2. Step zero below, then items 1 to 6 and the frames line.
+  3. Item 7 and the three open JSON points.
+- **Step zero: walk the page instead of one `innerText` read.** Today `get_page_text` is a single `innerText` read of the chosen element (`extension/content/text.js`, 14 lines). Items 1, 2, 4 and 5 each decide something element by element, which one read can't do. So the first step replaces it with a walk over the page that returns the same text as today on every existing fixture and on the new ones, before any item changes the output.
+  - The walk has to keep what `innerText` gives for free: nothing that isn't rendered (`display: none`, `visibility: hidden`), a line break at each block and `<br>`, separated table cells, and `<pre>` spacing.
+  - Prefer reading `innerText` block by block over rebuilding those rules by hand. Settle which in this step.
+  - Time it on the largest fixture: the background gives a page 25 s to answer (`background/content.js`).
+- **The version** becomes 1.2.0 when the phase is done. A build installed between groups raises the last number.
+- **Docs.** The README's tools table and the descriptions in `host/src/tools.js` change with each new argument.
+
 **`get_page_text`**
 
 1. **Keep reply nesting.** A Reddit thread of about 90 comments came out flat, so who answers whom had to be guessed from order. Indent each block two spaces per level of nesting, to at most eight levels. Start with nested list items, blockquotes, `article` elements and `role="comment"`. Old Reddit nests plain `div` elements, so check it there, and add a rule for repeated same-class containers only if that page needs it.
 2. **Fold rows of link-only controls.** Every Reddit comment ended with `permalinkembedsaveparentreportreply`, roughly 10–15% of the text. Fold a run of three or more adjacent short links with no text between them into one marker such as `[6 links]`. `find` and `read_page` still list them.
-3. **A `ref` argument** that returns only that element's text. Opening three collapsed threads meant reading the whole page again for about 3k characters of new text. It takes refs from `find` and `read_page`, frame refs included.
+3. **A `ref_id` argument** that returns only that element's text. Opening three collapsed threads meant reading the whole page again for about 3k characters of new text. It takes refs from `find` and `read_page`, and has the name `read_page` uses for the same thing (decided 2026-12-10). A ref inside a frame (`f3_ref_12`) reads that element. The ref of a frame element itself reads that frame's whole text, which is the only way frame text comes back (see *Frames* below).
 4. **Text written twice.** Amazon writes each price once for screen readers and again in visible pieces marked `aria-hidden`, so `$16.24 / $16 / . / 24` appeared three or four times per item. Skip an `aria-hidden="true"` element only when a sibling carries the same text for screen readers, ignoring spaces. Don't skip every `aria-hidden` subtree: many sites mark the whole page that way while a dialog or cookie banner is open, and the result would be the banner and nothing else. If duplicates remain on the fixture, also drop a line that exactly repeats the line before it. Don't use a looser rule: tables and lists repeat short values for real.
 5. **Pages with no `<main>`.** Amazon's results page has none, so the whole `<body>` came back: filter sidebar, footer links and lines like "Test: add-to-cart-btn", about a third of 33k characters. When there is no main element, skip `nav`, `aside`, `footer` and their ARIA roles, and end with one line naming what was left out, readable through `ref`. Find out first what the "Test: …" lines are: text the page doesn't render shouldn't come back from any page.
 6. **Image-only pages.** Supreme's shop page has no text, so the result was only "No text content found". Say how many links and images the page has, and point to `find` or `read_page`.
-7. **JSON documents.** A 20-product Shopify feed was 77,627 characters, about 19k tokens; filtered in the shell it was about 1.5k. For a page whose whole body parses as JSON, a small document (up to about 2,000 characters) comes back whole, as the shipped JSON test expects. A larger one comes back as an outline by default: top-level keys, array lengths and one shortened sample item, with a line saying how to get the rest. Add a selection argument, such as `products[]` keeping `handle`, `tags` and `variants[].available`. It selects paths and keys only; nothing runs code in the page. Write down the path syntax and a size limit for parsing before building it.
+7. **JSON documents.** A 20-product Shopify feed was 77,627 characters, about 19k tokens; filtered in the shell it was about 1.5k. For a page whose whole body parses as JSON, a small document (up to about 2,000 characters) comes back whole, as the shipped JSON test expects. A larger one comes back as an outline by default: top-level keys, array lengths and one shortened sample item, with a line saying how to get the rest. Add a selection argument, such as `products[]` keeping `handle`, `tags` and `variants[].available`. It selects paths and keys only; nothing runs code in the page. The details, written 2026-12-10:
+   - **What counts as a JSON document.** The document's `contentType` is `text/plain` or a JSON type, and the whole body's text parses with `JSON.parse`. An HTML page is never treated as JSON, even if its text would parse.
+   - **Size limit.** Up to 5,000,000 characters are parsed. A larger document comes back as raw text cut at `max_chars`, with a line saying it was too large to outline.
+   - **When the outline is used.** Only when the call gives neither `json_paths` nor `max_chars`. A call with `max_chars` gets the raw text, as today.
+   - **The outline** shows keys to two levels, each with its type and, for an array, its length, then the first item of the first array, cut at 500 characters. It ends with the total size and an example `json_paths` built from the keys shown.
+   - **The argument** is `json_paths`, a list of up to 20 paths of at most 200 characters each, such as `["products[].handle", "products[].variants[].available"]`.
+   - **Path syntax.** Keys separated by `.`. After a key, or at the start, `[]` means every item of the array and `[3]` means one item. There are no wildcards for keys, no filters and no search at any depth. Keys are taken literally, so a key containing `.`, `[` or `]` can't be named; the outline says so when it shows one, and `max_chars` still returns the raw text.
+   - **The result** keeps the document's nesting with only the chosen keys, as compact JSON with one array item per line, cut at `max_chars` with the usual note. A path that matched nothing is named in one line at the end.
+   - **Where it runs.** In the add-on's script in the page, as a plain function over the parsed value, with unit tests. The document's text is never run as code.
+- **Frames** (found reading the code on 2026-12-10, not in use). `get_page_text` reads the top frame only and says nothing about frames, though some pages keep their real content in one. Don't add frame text by default, since that would bring in ad frames. When the page has frames with web addresses, end with one line saying how many, and that `read_page` lists them and `get_page_text` with a frame's `ref_id` reads one.
 
 **`find`**
 
-8. **Long links.** Each Amazon result carried a link of about 250 characters, mostly tracking parameters, so twenty results cost about 2k tokens. Show at most about 100 characters: the origin and path, and the query only when the whole link fits. Don't drop queries outright, since some sites name the page there (`watch?v=…`) and Claude navigates by these links. The full link stays available from `read_page` with the ref.
-9. **Ranking.** Words are scored one at a time, so "Purchased before bought" matched twenty "Arrives before Christmas" labels, and "L size" missed a radio named just "L". Rank in this order: the query equals the element's whole name, however short; the name contains the query as a phrase; the name has every word; the name has some words. Drop the last group when a better one has results.
-10. **Hidden elements.** On Google Flights, "Done button" returned four Done buttons, three inside closed popups, and the first one clicked did nothing. Find out first how those three buttons were hidden; the rule below is a starting point until then. Mark elements that aren't rendered "(hidden)" and rank them last. Don't drop them: `file_upload` needs hidden file inputs, and shops hide their real radios behind labels. `read_page` already has a visibility rule for its interactive filter (`isVisible` in `content/tree.js`, plus a check for `aria-hidden`). Make one shared definition and use it in both tools, with one addition: a hidden input whose label is visible counts as visible, and is shown with its label's text.
+8. **Long links.** Each Amazon result carried a link of about 250 characters, mostly tracking parameters, so twenty results cost about 2k tokens. Show at most about 100 characters: the origin and path, and the query only when the whole link fits. Don't drop queries outright, since some sites name the page there (`watch?v=…`) and Claude navigates by these links. The full link stays available from `read_page` with the ref. `find` and `read_page` print elements with the same function (`renderNode` in `background/tree.js`), so shorten in `formatFind` only.
+9. **Ranking.** Words are scored one at a time, so "Purchased before bought" matched twenty "Arrives before Christmas" labels, and "L size" missed a radio named just "L". Rank in this order: the query equals the element's whole name, however short; the name contains the query as a phrase; the name has every word; the name has some words. Drop the last group when a better one has results. Checked against the code and the two examples on 2026-12-10, that order needs four more rules:
+   - **Whole words.** Today a query word matches anywhere inside a name (`name.includes`), so "l" matches every name containing that letter. Match whole words.
+   - **Role words.** A query such as "Done button" names the role as well as the name. Take role words out of the query before comparing names, and match them against the element's role, as the word list in `background/tree.js` does now. A matching role decides ties; it isn't a group of its own. "Done button" then equals the name "Done" and lands in the first group.
+   - **Ties inside a group** go to a matching role first, then to the larger share of the name's words that the query has, then to interactive elements, then to page order. For "L size", a radio named "L" has all of its words in the query and comes before "Size guide", which has half.
+   - **When only the last group has results,** return them with a line saying no element had all the words. That is the "Arrives before Christmas" case when nothing better is on the page.
+   - The placeholder, link, type and value still count, below the name, as now.
+10. **Hidden elements.** On Google Flights, "Done button" returned four Done buttons, three inside closed popups, and the first one clicked did nothing. Find out first how those three buttons were hidden; the rule below is a starting point until then. Mark elements that aren't rendered "(hidden)" and rank them last. Don't drop them: `file_upload` needs hidden file inputs, and shops hide their real radios behind labels. `read_page` already has a visibility rule for its interactive filter (`isVisible` in `content/tree.js`, plus a check for `aria-hidden`). Make one shared definition and use it in both tools, with one addition: a hidden input whose label is visible counts as visible, and is shown with its label's text. `find` builds the whole tree, up to 10,000 elements, and today visibility is worked out only for the interactive filter. Time the extra style lookups on the largest fixture.
 
 **`read_page`**
 
@@ -308,7 +374,9 @@ Measured on Amazon: searching, choosing among 52 listings and changing the cart 
 
 **Done when:**
 
-- Every numbered item has a fixture and a test. For items 1 to 8 and 12, the character count before and after is recorded here. For items 9 to 11, the test shows the right element listed first, and hidden ones marked and last.
+- Step zero's walk returns the same text as the `innerText` read on every fixture, checked by a test that is kept.
+- Every numbered item has a fixture and a test. For items 1 to 8 and 12, the character count before and after is recorded here. For items 9 to 11, the test shows the right element listed first, and hidden ones marked and last. Item 9's test includes "Done button", "L size" and the "Arrives before Christmas" case.
+- A page with frames ends with the frames line, and a frame's `ref_id` returns that frame's text.
 - The three open JSON points are settled: JSON Lines checked, the listener returns at once for other types, and the moved-tab error is worded.
 - The Shopify feed read through a selection costs about 1.5k tokens.
 - The Reddit thread and the Amazon search are read once more live, as a check on the fixtures, with the token counts recorded.
@@ -326,12 +394,40 @@ Two kinds of check need different handling, and a third needs none:
 
 What the add-on does:
 
-- **Recognize** the first two kinds in the background, at the time of each call, from what the dispatcher already reads for the site list: the tab's address and title, and its frames' addresses from `webNavigation.getAllFrames`. Whole-page checks are known addresses and titles; checks inside a page are known frame addresses. Nothing is added to pages for this, which a watcher in every page would do, against Phase 5. The list is best-effort. A check it misses behaves as today: Claude stops and asks.
+- **Recognize** the first two kinds in the background, at the time of each call, from what the dispatcher already reads for the site list: the tab's address and title, and its frames' addresses from `webNavigation.getAllFrames`. Whole-page checks are known addresses and titles; checks inside a page are known frame addresses, plus a size test (see *An address isn't enough* below). Nothing is added to pages for this, which a watcher in every page would do, against Phase 5. The list is best-effort. A check it misses behaves as today: Claude stops and asks.
 - **Refuse, in the add-on, what belongs to the user.** This makes the limit something the add-on enforces, like Phase 3's controls, and not only Claude's own judgment.
   - Whole-page: written like the site check, as a refusal of every tab-scoped call except a named set. The set is the reading tools (`read_page`, `get_page_text`, `find`, the two log tools), `computer`'s `screenshot`, `zoom` and `wait`, `navigate` and `tabs_close`. So clicks, typing, keys, scrolling, hover, drag, `form_input` and `file_upload` are refused with a handoff message, a `browser_batch` stops at its first refused step, and Claude can still see the page and leave it.
   - Inside a page: refuse only pointer and key actions aimed inside the check's frame, whether given by ref or by coordinate. Everything else on the page works, and each result on that tab carries one line saying the check is the user's.
 - **Tell the user.** The pill that Claude's tabs already show changes to say the page needs them. The window asks for attention in the taskbar; it isn't pulled to the front. Recognition depends on what the page contains, so a page can imitate a check, and it shouldn't be able to put a window over what the user is doing. Ask at most once per page load.
 - **Let Claude carry on by itself.** The add-on can't wake Claude; a tool call is the only way Claude hears anything. So `computer`'s `wait` action, on a tab with a check waiting, looks again about once a second, and returns as soon as the check is gone and says so. The handoff message tells Claude to wait that way, and to ask the user only after a few waits.
+
+Where each rule goes (written 2026-12-10, from the code):
+
+- **The list and the test** go in a new `extension/background/checks.js`. Given a tab and its frames, it answers "whole-page check", "check in these frames" or nothing. It is unit-tested with plain objects.
+- **The whole-page refusal** goes in the dispatcher, beside the site check. The set there that lets a refused tab be left (`LEAVES`) is keyed by tool name, but this rule lets three `computer` actions through, so for `computer` it reads `args.action`: `screenshot`, `zoom` and `wait` pass and every other action is refused. `browser_batch` needs nothing of its own, because the bridge unpacks it and each step arrives as a separate call.
+- **The refusal inside a page** goes in `act` in `tools/computer.js`, which every pointer and key action passes through, checked once for each frame the action is about to enter. That covers all three routes: a ref carries its frame; a coordinate over a frame comes back as a redirect into that frame; and `type` and `key` follow the focus into a frame by the same redirect. `scroll_to`, `form_input` and `file_upload` with a ref inside the check's frame are refused too. Reading the frame stays allowed.
+- **`wait`** on a tab with a check looks again once a second, with the same test, and returns as soon as it finds nothing, saying how long it took. It is still limited to 30 s a call.
+
+**An address isn't enough for frames.** As far as I remember, a page with an invisible reCAPTCHA holds a hidden challenge frame from the start, and the corner badge is itself a frame from the same addresses as the real checkbox. Not checked for this plan; check it first. If so, the frame's address alone would mark a great many ordinary pages. So a frame counts as a check only when it is also shown at a usable size:
+- The dispatcher asks the add-on's script in the parent frame for the frame element's box at the time of the call. That script already finds frame elements for clicks, and no watcher is added.
+- The frame must be visible by the shared definition from 5b's item 10, and at least about 30 by 30 pixels. Set the number from the pages recorded below.
+
+**Candidates for the list.** These are from memory, not from pages loaded for this plan. Each goes in only after the page has been seen in Nightly and its addresses and title saved in `.baseline/`. Claude loads and reads such a page but presses nothing on it.
+- Inside a page: reCAPTCHA (`www.google.com/recaptcha/…` and `www.recaptcha.net/recaptcha/…`), hCaptcha (`….hcaptcha.com`), Cloudflare Turnstile (`challenges.cloudflare.com`), Arkose (`….arkoselabs.com`) and DataDome (`geo.captcha-delivery.com`).
+- Whole page:
+  - Cloudflare's "Just a moment…" page. It keeps the site's own address, and its title is probably translated, so the title can't be the only test; a Turnstile frame filling most of the page may be a better one.
+  - Google's `/sorry/` page.
+  - Amazon's checkpoint. Its address wasn't recorded on 2026-12-09; record it the next time it appears.
+
+**Wording (drafts).**
+- Whole page: `computer: tab 12 shows a check that only the user can pass (Cloudflare). Claude can't click, type or scroll here, and the user has been asked. Call computer with action "wait" for up to 30 s; it returns as soon as the check is gone. After three waits, ask the user.`
+- Inside a page: `computer: that is inside a human check (reCAPTCHA), which only the user can complete. The rest of the page still works. When only the check is left, call computer with action "wait".`
+- The line on each result for that tab: `Tab 12 has a human check (reCAPTCHA) that only the user can complete.`
+- The pill gets a third state beside "Claude is using this window" and "Stopped" (`PILL` in `content/indicator.js`): `This page needs you: finish the check`, with the Stop button unchanged. Recognition happens when a call arrives, so the pill changes with the first refused call, not when the check appears.
+
+**Asking for attention.** `windows.update(windowId, { drawAttention: true })` is the candidate. Check in Nightly on Windows that it flashes the taskbar button without raising the window, and what it does when the window already has the focus. "Once per page load" is kept by tab ID, and cleared when the tab's top frame commits a navigation or the tab closes. In Zen the session's window is your own window; that case is untested, like the rest of Zen (see Phase 6).
+
+**Order and version.** Build this after 5b, since it uses item 10's shared visibility rule. The bridge changes (`computer`'s description gains the `wait` behaviour), so both parts need reinstalling. Version 1.3.0.
 
 Limits to write into `SECURITY.md`:
 
@@ -340,15 +436,17 @@ Limits to write into `SECURITY.md`:
 
 **Done when:**
 
+- Every entry in the list has a recorded sighting in `.baseline/`, and the hidden-frame and badge question is answered from one of them.
+- A fixture with a matching frame that is hidden, and one with a badge-sized frame, change nothing; typing that follows the focus into a check's frame is refused.
 - Fixtures that imitate each kind (no real CAPTCHA) show: a whole-page check refuses every tool outside the named set with the handoff message, checked by looping over the tool list as the approval test does, and still allows reading, `navigate` and `tabs_close`; a form with a check inside it can be filled, and a click inside the check is refused by ref and by coordinate; a background badge changes nothing.
 - `wait` returns early when the check element is removed, and input works again.
 - Attention is asked once per page load, in a test.
 - The pill's wording and the taskbar attention are seen in Nightly by hand.
 - `SECURITY.md` and the tool descriptions are updated, and the bridge is reinstalled.
 
-## Open items after Phase 5 (checked 2026-12-09)
+## Open items after Phase 5 (checked 2026-12-09, updated 2026-12-10)
 
-Phases 3, 4 and 5 each meet their "Done when" line; the tests named in their results exist and pass (after the fixes below, 382 unit tests with 371 passing and 11 skipped on Windows, and 69 of 69 end to end). What is still open, by phase:
+Phases 3, 4 and 5 each meet their "Done when" line; the tests named in their results exist and pass (after the fixes below, 382 unit tests with 371 passing and 11 skipped on Windows, and 69 of 69 end to end). Phases 5a, 5b and 5c are not built, apart from 5b's JSON change. What is still open in the built phases:
 
 - **Phase 3**
   - The keyboard shortcut has no automated test: WebDriver BiDi key presses don't reach Firefox's shortcuts, and injecting keys at the OS level would act on whatever else is on screen. *Checked by hand 2026-12-10:* you confirmed it works in the daily Nightly. The toolbar popup itself now has an end-to-end test, except for trusted clicks in it, which BiDi can't reach.
@@ -372,10 +470,40 @@ Phases 3, 4 and 5 each meet their "Done when" line; the tests named in their res
 
 ## Phase 6: daily use and upkeep (small)
 
-- Install in your daily Nightly by the route chosen in decision 1, and register the MCP server with Claude Code at user scope. *Both already done during Phases 3 to 5:* the add-on is installed from `web-ext-artifacts/`, and the server is registered as `claude-firefox` with the trailing `--identity=release` argument passed through. What remains is the list under "Open items after Phase 5".
-- Remove any upstream add-on or bridge if you ever installed one.
-- **Taking upstream changes:** fetch, read the diff between the pinned commit and the new one in full, merge, rerun all tests, rebuild. Never `npx …@latest`. Same for dependency bumps: read the lockfile diff, `npm ci --ignore-scripts`.
-- `SECURITY.md` already lists what the fork does and does not protect against ("Known limitations"), so no separate notes file is needed. Read it through once against the final code.
+Done:
+
+- **Installed and registered.** The add-on is in your daily Nightly by the route chosen in decision 1, and the MCP server is registered with Claude Code at user scope as `claude-firefox`, with the trailing `--identity=release` argument passed through. On 2026-12-10 both the add-on and the bridge were at 1.0.0 and a browser call worked through them.
+- **Nothing of upstream's is left from my runs:** the upstream bridge installed for Phase 0's test run was uninstalled then. If you ever installed upstream's add-on or bridge yourself, remove them.
+
+The routine for each build you install (written 2026-12-10):
+
+1. Raise the version in `extension/manifest.json`, `package.json` and the two entries at the top of `package-lock.json`. A finished phase raises the middle number (5a makes 1.1.0); a fix in between raises the last. A small script for the three files is worth adding with 5a.
+2. Run `npm test`, `npm run lint` and the full end-to-end suite in Nightly. Push, and wait for CI.
+3. Run `npm run build`, then `npm run install-host`, so the bridge and the add-on carry the same version.
+4. Install the `.zip` in `about:addons`. Reconnect `claude-firefox` in Claude Code with `/mcp`, or start a new session, and allow the session in Firefox.
+5. Check that `about:addons` shows the new version, that the installed bridge prints it with `--version`, and that one browser call works.
+
+Upkeep:
+
+- **Taking upstream changes:** fetch, read the diff between the pinned commit and the new one in full, merge, rerun all tests, rebuild. Never `npx …@latest`. Same for dependency bumps: read the lockfile diff, `npm ci --ignore-scripts`. On 2026-12-10 upstream's `main` was still at `989e483`.
+- **Reports to upstream.** Two private advisories are in triage with no reply yet (GHSA-74hw-9c58-mvvg from 2026-12-09 and GHSA-f24h-9jr3-5m6x from 2026-12-10), and issue #27 is open with no comments. Look at them whenever you fetch upstream. If upstream fixes one, read its fix against ours before merging.
+- **When a Nightly update breaks something.** Nightly updates daily, and CI tests Developer Edition, which gets Firefox changes later, so a break reaches your browser before CI sees it.
+  - Run the full end-to-end suite against Nightly and compare it with the last saved run in `.baseline/`.
+  - A failing test names the problem. If everything passes, the break is in something no test covers, and the fix starts with a fixture for it.
+  - Until it's fixed, the toolbar's *Stop all* still works, and the add-on can be turned off in `about:addons`.
+  - Proposed, not built: a weekly CI run of the end-to-end suite on Nightly for Linux, so a break shows up before you meet it.
+- **`SECURITY.md`** already lists what the fork does and does not protect against ("Known limitations"), so no separate notes file is needed. Read it through against the code once 5c is built, since 5a and 5c both change it.
+- **README and CONTRIBUTING lines to check against the code** (not yet checked):
+  - "Reload open tabs after you disable, reload or update the add-on." Phase 5 made the new scripts clean up after the old build's, so this may no longer be needed.
+  - The Zen section is upstream's text, and nothing in the fork has been run in Zen.
+  - CONTRIBUTING says development needs Node 22.22 or newer. Everything here ran on Node 24, as does CI.
+
+Yours to decide (nothing is waiting on these):
+
+- **Zen.** Test the fork there, or say in the README that it is untested in Zen. Approval, the toolbar panel and 5c's request for attention all behave differently when a session lives in your own window.
+- **A `v1.0.0` tag.** The fork has only upstream's tags, `v0.3.0` to `v0.4.0`. A tag for each version would let a build be traced to its commit.
+- **`.github/dependabot.yml`** is upstream's: weekly npm and Actions updates. The fork had no pull requests on 2026-12-10, so it looks switched off. Either delete it, or switch it on and read each lockfile diff as above.
+- **The fork's `main` branch** still holds upstream's code; the default branch is `hardened`. Keep it as a copy of upstream, or remove it.
 
 ## What this will not fix
 
@@ -386,11 +514,15 @@ Phases 3, 4 and 5 each meet their "Done when" line; the tests named in their res
 
 ## Possible later work
 
-- **Wait for the answer instead of failing.** A tool call from a waiting session now fails at once, so Claude has to ask you to say when you've allowed it. Instead, the add-on could hold that first call until you press Allow or Deny, up to a time limit (perhaps a minute), and then carry on or refuse. Claude would learn of your answer as soon as you give it. To check: how long Claude Code lets a tool call run, and that a second call from the same session while one is held gets a clear answer.
-
 - Ask-per-site approval on first visit, like Anthropic's Chrome extension, instead of a fixed list.
 - A "Claude container" mode where Claude's tabs use a separate cookie jar, so it is only logged in where you sign it in. I have not checked that Firefox supports everything this needs.
 
 ## Order and size
 
-Phases 0 → 1 → 2 are the minimum for safe daily use and are mostly small, well-tested changes. Phases 3 and 4 add the user-facing controls and are the bulk of the new code. Phase 5's hard part is optional. Phases 5b and 5c came out of daily use: 5b makes results cheaper to read and changes no limit, and 5c adds one (the add-on refuses input to human checks). Neither blocks Phase 6. Each phase ends with the full unit and e2e suite passing.
+Phases 0 → 1 → 2 are the minimum for safe daily use and are mostly small, well-tested changes. Phases 3 and 4 add the user-facing controls and are the bulk of the new code. Phase 5's hard part is optional. Phases 5a, 5b and 5c came out of daily use, and none blocks Phase 6, whose install is already done. Build them in that order:
+
+- **5a** (small) lets Claude hear your Allow without being told. It changes no limit.
+- **5b** (medium) makes results cheaper to read and changes no limit.
+- **5c** (small to medium) adds a limit: the add-on refuses input to human checks. It comes last because it uses 5b's visibility rule.
+
+Each phase ends with the full unit and e2e suite passing and a new version number.
