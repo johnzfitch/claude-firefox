@@ -1,6 +1,6 @@
 import { framesSettled, tabShowing, waitForNavigation } from "../navigation.js";
 import { REFUSED_TITLE } from "../sites.js";
-import { BLANK, assertWebAddress } from "../urls.js";
+import { BLANK, HIDDEN_TITLE, assertWebAddress, hidesPage, shownAddress } from "../urls.js";
 
 const NAVIGATION_TIMEOUT_MS = 15_000;
 const HAS_SCHEME = /^(?:[a-z][a-z0-9+.-]*:\/\/|(?:about|data|javascript|view-source|moz-extension|file):)/i;
@@ -66,9 +66,9 @@ async function navigate(api, sites, tab, url, signal) {
   const loadedUrl = await finished;
   if (!loadedUrl) {
     const now = await api.tabs.get(tab.id);
-    return `Navigation to ${now.url} started but the page is still loading after 15s`;
+    return `Navigation to ${shownAddress(now.url)} started but the page is still loading after 15s`;
   }
   const now = await tabShowing(api, tab.id, loadedUrl);
   await framesSettled(api, tab.id);
-  return `Navigated to ${now.url} — "${sites.refusal(now.url) ? REFUSED_TITLE : now.title}"`;
+  return `Navigated to ${shownAddress(now.url)} — "${sites.refusal(now.url) ? REFUSED_TITLE : hidesPage(now.url) ? HIDDEN_TITLE : now.title}"`;
 }

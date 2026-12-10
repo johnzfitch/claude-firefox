@@ -15,6 +15,7 @@ import { createSessions } from "./sessions.js";
 import { createSiteFilter } from "./sitefilter.js";
 import { createJsonText } from "./jsontext.js";
 import { REFUSED_TITLE, createSitePolicy, createSiteSettings } from "./sites.js";
+import { HIDDEN_TITLE, hidesPage } from "./urls.js";
 import { createStops } from "./stops.js";
 import { logTools } from "./tools/logs.js";
 import { pageTools } from "./tools/page.js";
@@ -28,7 +29,7 @@ const content = createContent(api);
 const grouped = api.runtime.getBrowserInfo().then((info) => info.zen != null, () => false);
 const sites = createSitePolicy(api.storage.local);
 // A tab on a site Claude may not use shows Claude its address but not its title.
-const titleOf = (tab) => (sites.refusal(tab.url) ? REFUSED_TITLE : tab.title);
+const titleOf = (tab) => (sites.refusal(tab.url) ? REFUSED_TITLE : hidesPage(tab.url) ? HIDDEN_TITLE : tab.title);
 const sessions = createSessions(api, { grouped, titleOf, onWindowsChanged: () => owners.reset(), onLoaded: (sessionId) => { presence.refreshSession(sessionId).catch(() => {}); } });
 const activity = createActivity({ api, content });
 const capture = createCapture({ api, content });

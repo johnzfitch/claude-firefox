@@ -1,3 +1,5 @@
+import { shownAddress } from "./urls.js";
+
 const COLORS = ["orange", "blue", "green", "purple", "cyan", "pink", "yellow", "red"];
 const KEY = "claudeSession";
 const STATUS_SUFFIX = { new: "", busy: " · working", idle: "" };
@@ -171,7 +173,7 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
       }
       const tabs = await tabsOf(rec);
       rec.known = new Set(tabs.map((t) => t.id));
-      return { availableTabs: tabs.map((t) => ({ tabId: t.id, title: titleOf(t), url: t.url })), windowId: rec.main };
+      return { availableTabs: tabs.map((t) => ({ tabId: t.id, title: titleOf(t), url: shownAddress(t.url) })), windowId: rec.main };
     },
 
     async createTab(sessionId) {
@@ -258,7 +260,7 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
       const tabs = await tabsOf(rec);
       const before = rec.known ?? new Set(tabs.map((t) => t.id));
       rec.known = new Set(tabs.map((t) => t.id));
-      const opened = tabs.filter((t) => !before.has(t.id)).map((t) => `opened ${t.id} ${JSON.stringify(titleOf(t) ?? "")} ${t.url}`);
+      const opened = tabs.filter((t) => !before.has(t.id)).map((t) => `opened ${t.id} ${JSON.stringify(titleOf(t) ?? "")} ${shownAddress(t.url)}`);
       const closed = [...before].filter((id) => !rec.known.has(id)).map((id) => `closed ${id}`);
       return opened.length || closed.length ? `Tabs changed: ${[...opened, ...closed].join("; ")}` : "";
     },

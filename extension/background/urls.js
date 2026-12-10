@@ -27,12 +27,22 @@ export function webAddressError(url) {
   return scheme ? `only http and https addresses can be opened, not ${scheme}` : "that is not a valid address";
 }
 
+// A page's address as Claude is shown it. A page Claude can't use shows only its scheme, since a data: address is the page
+// itself, and a file: address names a file of the user's; about: addresses hold nothing and are shown.
+export const HIDDEN_TITLE = "(a page Claude can't use)";
+export function shownAddress(url) {
+  const scheme = otherScheme(url);
+  if (scheme == null || scheme === "about:") return url;
+  return scheme ? `${scheme}…` : "(an address that could not be read)";
+}
+export const hidesPage = (url) => shownAddress(url) !== url;
+
 // Why Claude can't use a tab showing this address, or null. A tab can reach other pages than navigate opens: through back
 // and forward in a tab the user moved into Claude's window, or by being moved in while showing one.
 export function webPageError(url) {
   const scheme = otherScheme(url);
   if (scheme == null) return null;
-  return scheme ? `it shows a ${scheme} page, and Claude can use only http and https pages` : "its address could not be read";
+  return scheme ? `its address is ${scheme}…, and Claude can use only http and https pages` : "its address could not be read";
 }
 
 export function assertWebAddress(url, action) {

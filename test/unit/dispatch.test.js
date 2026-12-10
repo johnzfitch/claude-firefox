@@ -244,7 +244,7 @@ test("a tab showing a page that isn't a web page takes only navigate and tabs_cl
   for (const tabId of [1, 2, 3, 4, 5, 6]) for (const tool of ["read_page", "computer", "read_console_messages"]) await dispatch(call(tool, { tabId }));
   assert.deepEqual(ran, []);
   assert.ok(sent.every((m) => m.isError));
-  assert.equal(sent[0].content[0].text, "read_page: Claude can't use tab 1: it shows a data: page, and Claude can use only http and https pages. Navigate it to a web page or close it.");
+  assert.equal(sent[0].content[0].text, "read_page: Claude can't use tab 1: its address is data:…, and Claude can use only http and https pages. Navigate it to a web page or close it.");
   assert.match(sent.at(-1).content[0].text, /its address could not be read/);
   for (const tool of ["navigate", "tabs_close"]) await dispatch(call(tool, { tabId: 1 }));
   for (const tabId of [7, 8]) await dispatch(call("read_page", { tabId }));

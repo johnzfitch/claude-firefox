@@ -404,11 +404,17 @@ describe("console and network", () => {
         awaitPromise: true,
       });
       tabId = moved.result.value;
-      assert.match(textOf(await h.call("navigate", { tabId, url: "back" })), /^Navigated to data:text\/html/);
+      // The address of a data: page is the page itself, so only its scheme is shown, here and in the tab list.
+      const back = textOf(await h.call("navigate", { tabId, url: "back" }));
+      assert.match(back, /^Navigated to data:… — "\(a page Claude can't use\)"/);
+      assert.doesNotMatch(back, /data secret|data heading/);
+      const listed = textOf(await h.call("tabs_context", {}));
+      assert.match(listed, /"url":"data:…"/);
+      assert.doesNotMatch(listed, /data secret|data heading/);
       for (const [tool, args] of [["get_page_text", {}], ["read_page", {}], ["find", { query: "heading" }], ["computer", { action: "screenshot" }], ["read_console_messages", {}]]) {
         const result = await h.call(tool, { tabId, ...args });
         assert.equal(result.isError, true, `${tool}: ${textOf(result)}`);
-        assert.match(textOf(result), /it shows a data: page, and Claude can use only http and https pages/);
+        assert.match(textOf(result), /its address is data:…, and Claude can use only http and https pages/);
         assert.doesNotMatch(textOf(result), /data secret/);
       }
       assert.match(textOf(await h.call("navigate", { tabId, url: "forward" })), /basic\.html\?history/);
