@@ -397,6 +397,20 @@ describe("console and network", () => {
     }
   });
 
+  test("JSON reads as text in a session tab, while a normal tab keeps Firefox's JSON viewer", async () => {
+    const tabId = await openTab("/api/ping?json-in");
+    const { context } = await h.bidi.send("browsingContext.create", { type: "window" });
+    try {
+      assert.equal(textOf(await h.call("get_page_text", { tabId })).split("---\n")[1], '{"pong":true}');
+      assert.equal(await h.bidi.evaluate(await h.bidi.contextOf("api/ping?json-in"), "document.contentType"), "text/plain");
+      await h.bidi.send("browsingContext.navigate", { context, url: `${h.fixtures.a}/api/ping?json-out`, wait: "complete" });
+      assert.equal(await h.bidi.evaluate(context, "document.contentType"), "application/json");
+    } finally {
+      await h.bidi.send("browsingContext.close", { context }).catch(() => {});
+      await h.call("tabs_close", { tabId });
+    }
+  });
+
   test("clear empties the console buffer", async () => {
     const tabId = await openTab("/console.html");
     await eventually(async () => assert.match(textOf(await h.call("read_console_messages", { tabId })), /page loaded/));

@@ -13,6 +13,7 @@ import { createOwners } from "./owners.js";
 import { createPanel } from "./panel.js";
 import { createSessions } from "./sessions.js";
 import { createSiteFilter } from "./sitefilter.js";
+import { createJsonText } from "./jsontext.js";
 import { REFUSED_TITLE, createSitePolicy, createSiteSettings } from "./sites.js";
 import { createStops } from "./stops.js";
 import { logTools } from "./tools/logs.js";
@@ -40,6 +41,7 @@ const owners = createOwners({ api, sessions });
 owners.install();
 const siteFilter = createSiteFilter({ api, policy: sites, owners });
 siteFilter.install();
+createJsonText({ api, owners }).install();
 const panel = createPanel({ api, approval, control });
 api.commands.onCommand.addListener((command) => {
   if (command === "stop-all") panel.stopAll().catch(() => {});
