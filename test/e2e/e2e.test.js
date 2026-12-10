@@ -411,6 +411,9 @@ describe("console and network", () => {
       // Dragging it into Claude's window afterwards still hands it over.
       await ext(`browser.tabs.move(${strayId}, { windowId: ${windowId}, index: -1 }).then(() => true)`);
       await eventually(async () => assert.equal(JSON.parse(textOf(await h.call("tabs_context", {})).split("\n")[0]).availableTabs.some((t) => t.tabId === strayId), true));
+      // Nothing of what the page did while it was the user's was kept.
+      assert.match(textOf(await h.call("read_console_messages", { tabId: strayId })), /^No console messages found\.$/m);
+      assert.match(textOf(await h.call("read_network_requests", { tabId: strayId })), /^No network requests found\.$/m);
       await h.call("tabs_close", { tabId: strayId });
     } finally {
       await h.bidi.send("browsingContext.close", { context: addon }).catch(() => {});

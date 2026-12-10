@@ -51,6 +51,14 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
     return recorded;
   }
 
+  // Whether the window is a session's own, loaded or not: a loaded session's, or one carrying a session's stored value.
+  // A grouped session keeps its value on the user's window under a key of its own, so that window doesn't count.
+  async function isSessionWindowStored(windowId) {
+    if (sessionOfWindow(windowId)) return true;
+    const value = await api.sessions.getWindowValue(windowId, KEY).catch(() => undefined);
+    return typeof value?.sessionId === "string";
+  }
+
   function mark(tabId) {
     outside.add(tabId);
     onOutside(tabId);
@@ -266,15 +274,29 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
     // that Firefox put in the window used last, or a tab the user opened there, is the user's. It is marked at once, before
     // anything is awaited, so that no check counts it as Claude's even for a moment, and unmarked if the add-on turns out to
     // have opened it. Resolves to true for a tab that stays marked, which the caller moves to the user's window.
+    //
+    // After an add-on reload, a session isn't loaded until its next call, and the window's stored value is the only sign
+    // that it is Claude's. So every tab that may be such a stranger is marked in memory at once, and the mark is dropped
+    // when its window turns out to be no session's.
     arrived(tab) {
       const pageOpened = tab.openerTabId != null && !outside.has(tab.openerTabId);
-      if (pageOpened || ours.delete(tab.id) || !sessionOfWindow(tab.windowId)) return Promise.resolve(false);
-      mark(tab.id);
-      return Promise.all([...pending]).then(() => {
-        if (!ours.delete(tab.id)) return outside.has(tab.id);
-        unmark(tab.id);
+      if (pageOpened || ours.delete(tab.id)) return Promise.resolve(false);
+      if (sessionOfWindow(tab.windowId)) mark(tab.id);
+      else outside.add(tab.id);
+      return (async () => {
+        await Promise.all([...pending]);
+        if (ours.delete(tab.id)) {
+          unmark(tab.id);
+          return false;
+        }
+        if (!outside.has(tab.id)) return false;
+        if (await isSessionWindowStored(tab.windowId)) {
+          mark(tab.id);
+          return true;
+        }
+        outside.delete(tab.id);
         return false;
-      });
+      })();
     },
 
     // For tabs.onAttached. A marked tab stays marked in memory after it is moved out, since a check that read the tab a
@@ -294,6 +316,8 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
     isOutside: (tabId) => outside.has(tabId),
 
     isSessionWindow: (windowId) => sessionOfWindow(windowId) != null,
+
+    isSessionWindowStored,
 
     // Only sessions a call has loaded count, so windows restored from a session that ended without session_closed stay inert.
     async sessionOfTab(tab) {

@@ -12,10 +12,14 @@ export function createStrays({ api, sessions }) {
     recent.unshift(windowId);
   }
 
-  // The normal window of the user's used last, or any of theirs. A private tab can only go to a private window.
+  // The normal window of the user's used last, or any of theirs. A private tab can only go to a private window. A session
+  // window that isn't loaded yet, after an add-on reload, is left out too.
   async function targetFor(tab) {
-    const fits = (win) => !sessions.isSessionWindow(win.id) && Boolean(win.incognito) === Boolean(tab.incognito);
-    const all = (await api.windows.getAll({ windowTypes: ["normal"] })).filter(fits);
+    const fits = (win) => Boolean(win.incognito) === Boolean(tab.incognito);
+    const all = [];
+    for (const win of (await api.windows.getAll({ windowTypes: ["normal"] })).filter(fits)) {
+      if (!(await sessions.isSessionWindowStored(win.id))) all.push(win);
+    }
     for (const id of recent) {
       const win = all.find((w) => w.id === id);
       if (win) return win;
@@ -46,6 +50,10 @@ export function createStrays({ api, sessions }) {
     },
     install() {
       api.windows.onFocusChanged.addListener(focused);
+      // Until the user focuses a window, the one focused when the add-on started counts as used last.
+      api.windows.getLastFocused({ windowTypes: ["normal"] }).then((win) => {
+        if (!recent.includes(win.id) && !sessions.isSessionWindow(win.id)) recent.push(win.id);
+      }).catch(() => {});
       api.tabs.onAttached.addListener((tabId, { newWindowId }) => sessions.attached(tabId, newWindowId));
       api.tabs.onRemoved.addListener((tabId) => sessions.removed(tabId));
     },

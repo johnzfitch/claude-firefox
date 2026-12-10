@@ -198,6 +198,31 @@ test("the mark is kept on the tab, so it outlives an add-on reload", async () =>
   await assert.rejects(reloaded.ownedTab(ID, link.id), /not in this session's window/);
 });
 
+test("after an add-on reload, a tab that appears in a session's window before the session's next call is still the user's", async () => {
+  const browser = fakeBrowser();
+  const first = setup(browser);
+  const session = await openSession(first.sessions);
+  await first.settled();
+  // The add-on reloads: nothing is loaded until the session's next call.
+  const { sessions, settled } = setup(browser);
+  const link = browser.appear({ windowId: session.windowId });
+  assert.equal(sessions.isOutside(link.id), true);
+  await settled();
+  assert.equal(browser.tabs.get(link.id).windowId, 1);
+  // A tab the user opens in their own window is not left marked.
+  const mine = browser.appear({ windowId: 1 });
+  await settled();
+  assert.equal(sessions.isOutside(mine.id), false);
+  assert.equal(browser.tabValues.has(`${mine.id}:claudeOutside`), false);
+  // The session's next call loads it, and the tab was never Claude's, even if it couldn't be moved.
+  browser.api.tabs.failMove = true;
+  const stuck = browser.appear({ windowId: session.windowId });
+  await settled();
+  const ctx = await sessions.context(ID);
+  assert.deepEqual(ctx.availableTabs.map((t) => t.tabId), [session.tabId]);
+  await assert.rejects(sessions.ownedTab(ID, stuck.id), /not in this session's window/);
+});
+
 test("the tab goes to the window the user focused last, never a session's; with none, to a window of its own", async () => {
   const browser = fakeBrowser();
   const { sessions, strays, settled } = setup(browser);
