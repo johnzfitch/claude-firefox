@@ -92,6 +92,18 @@ export function createApproval({ api }) {
       return true;
     },
 
+    // The toolbar panel's Allow and Deny, for when the prompt window is hidden or was never seen. The panel checks its own
+    // sender and takes only the user's clicks. Returns true when the session was waiting and the answer was taken.
+    // Its window, if open or opening, is closed; that window is no longer the prompt's by the time its removal is reported.
+    answer(sessionId, allow) {
+      if (state.get(sessionId) !== "waiting") return false;
+      settle(sessionId, allow === true ? "allowed" : "denied");
+      const queued = queue.indexOf(sessionId);
+      if (queued >= 0) queue.splice(queued, 1);
+      if (prompt?.sessionId === sessionId) closePrompt();
+      return true;
+    },
+
     // Closing the prompt without answering denies the session, so a program can't reopen it by calling again.
     windowRemoved(windowId) {
       if (!prompt || prompt.windowId !== windowId) return;

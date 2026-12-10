@@ -871,6 +871,30 @@ describe("toolbar panel", () => {
     }
   });
 
+  test("a waiting session can be allowed from the panel, which closes its approval window; a scripted click does nothing", async () => {
+    const panel = await openPanel();
+    const client = await h.connect({ approve: false });
+    const promptOpen = async () => (await h.bidi.send("browsingContext.getTree", { maxDepth: 0 })).contexts.some((c) => c.url.includes(APPROVAL_PAGE));
+    try {
+      assert.match(textOf(await client.call("tabs_context", {})), /waiting for the user/);
+      await eventually(async () => assert.equal(await promptOpen(), true));
+      await eventually(async () => assert.equal(await h.bidi.evaluate(panel, `!!document.querySelector("button.allow")`), true));
+      // The approval window took the focus; the user brings the panel back to the front.
+      await h.bidi.send("script.evaluate", { expression: "browser.windows.getCurrent().then((win) => browser.windows.update(win.id, { focused: true })).then(() => true)", target: { context: panel }, awaitPromise: true });
+      await eventually(async () => assert.equal(await h.bidi.evaluate(panel, `document.querySelector("button.allow").disabled`), false));
+      await h.bidi.evaluate(panel, `(() => { document.querySelector("button.allow").click(); return true; })()`);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.match(textOf(await client.call("tabs_context", {})), /waiting for the user/);
+      const center = await h.bidi.evaluate(panel, `(() => { const r = document.querySelector("button.allow").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+      await h.bidi.click(panel, center[0], center[1]);
+      await eventually(async () => assert.equal((await client.call("tabs_context", { createIfEmpty: true })).isError, false));
+      await eventually(async () => assert.equal(await promptOpen(), false));
+    } finally {
+      await client.close();
+      await h.bidi.send("browsingContext.close", { context: panel }).catch(() => {});
+    }
+  });
+
   test("the toolbar popup itself lists the sessions, ignores a scripted Stop all, and its Site settings link opens the settings page", async () => {
     const panel = await openPanel();
     const views = (expression) => h.bidi.send("script.evaluate", { expression, target: { context: panel }, awaitPromise: true }).then((r) => r.result.value);

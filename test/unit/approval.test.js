@@ -65,6 +65,35 @@ test("Deny refuses every later call of the session, and only an exact true allow
   assert.equal(created.length, 1);
 });
 
+test("the toolbar panel can answer a waiting session, whose prompt then closes or is never shown", async () => {
+  const { api, created, removed } = fakeApi();
+  const approval = createApproval({ api });
+  assert.throws(() => approval.check(A));
+  assert.throws(() => approval.check(B));
+  await settle();
+  assert.equal(created.length, 1);
+  // B is queued behind A's prompt: denying it from the panel means its prompt never opens.
+  assert.equal(approval.answer(B, false), true);
+  assert.throws(() => approval.check(B), { message: DENIED_MESSAGE });
+  // A's prompt is open: allowing it from the panel closes it.
+  assert.equal(approval.answer(A, true), true);
+  approval.check(A);
+  await settle();
+  assert.deepEqual(removed, [created[0].id]);
+  assert.equal(created.length, 1);
+  // Its removal, reported afterwards, doesn't change the answer.
+  approval.windowRemoved(created[0].id);
+  approval.check(A);
+  // Answered sessions, and unknown ones, can't be answered again; only an exact true allows.
+  assert.equal(approval.answer(A, false), false);
+  assert.equal(approval.answer("unknown", true), false);
+  approval.check(A);
+  const C = "c1b2c3d4-3333-4333-8333-33333333abcd";
+  assert.throws(() => approval.check(C));
+  assert.equal(approval.answer(C, "true"), true);
+  assert.throws(() => approval.check(C), { message: DENIED_MESSAGE });
+});
+
 test("closing the prompt without answering denies the session", async () => {
   const { api, created } = fakeApi();
   const approval = createApproval({ api });

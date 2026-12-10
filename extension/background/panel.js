@@ -29,6 +29,10 @@ export function createPanel({ api, approval, control }) {
       if (!fromPanel(sender)) return null;
       const known = new Map(approval.known());
       if (msg.type === "panel.stopAll") await stopAll();
+      else if (msg.type === "panel.allow" || msg.type === "panel.deny") {
+        // Only a session still waiting can be answered here.
+        if (known.get(msg.sessionId) === "waiting") await approval.answer(msg.sessionId, msg.type === "panel.allow");
+      }
       else if (msg.type === "panel.stop" || msg.type === "panel.resume") {
         // A session that has since ended is left alone.
         const decision = known.get(msg.sessionId);

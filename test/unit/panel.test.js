@@ -11,7 +11,7 @@ function setup() {
   const log = [];
   const stopped = new Set();
   const api = { runtime: { id: "addon@test", getURL: (p) => `${ORIGIN}${p}` } };
-  const approval = { known: () => [[A, "allowed"], [B, "waiting"], [C, "denied"]] };
+  const approval = { known: () => [[A, "allowed"], [B, "waiting"], [C, "denied"]], answer: (id, allow) => { log.push(`answer ${id} ${allow}`); return true; } };
   const control = {
     isStopped: (id) => stopped.has(id),
     stop: async (id, options) => { log.push(`stop ${id} labels=${options?.labels}`); stopped.add(id); },
@@ -40,6 +40,14 @@ test("the panel stops and resumes one session, and only sessions of the current 
   assert.deepEqual(log, [`stop ${A} labels=true`, `resume ${A} labels=true`, `stop ${B} labels=false`, `resume ${B} labels=false`]);
 });
 
+test("the panel answers only a session that is still waiting", async () => {
+  const { panel, log } = setup();
+  await panel.handle({ type: "panel.allow", sessionId: B }, panelSender);
+  await panel.handle({ type: "panel.deny", sessionId: B }, panelSender);
+  for (const sessionId of [A, C, "not-a-session"]) await panel.handle({ type: "panel.allow", sessionId }, panelSender);
+  assert.deepEqual(log, [`answer ${B} true`, `answer ${B} false`]);
+});
+
 test("only the panel page itself can use the panel's messages", async () => {
   const { panel, log } = setup();
   const forged = [
@@ -52,6 +60,7 @@ test("only the panel page itself can use the panel's messages", async () => {
   for (const sender of forged) {
     assert.equal(await panel.handle({ type: "panel.stopAll" }, sender), null);
     assert.equal(await panel.handle({ type: "panel.resume", sessionId: A }, sender), null);
+    assert.equal(await panel.handle({ type: "panel.allow", sessionId: B }, sender), null);
   }
   assert.deepEqual(log, []);
   // The panel page opened in a tab is still the panel.
