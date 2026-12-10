@@ -301,7 +301,7 @@ Other changes:
 
 ### Result (built 2026-12-10, version 1.1.0)
 
-Built as designed above. The hand check in your daily Nightly is still to do: it needs the 1.1.0 add-on and bridge installed.
+Built as designed above, and done. *Hand check in the daily Nightly, 2026-12-10:* with the 1.1.0 add-on and bridge installed, Claude's first `tabs_context` of a fresh session started at 09:56:35 UTC. You pressed Allow in the toolbar panel without saying so, and that same call returned the session's tabs by 09:56:40, with no second call. Tagged `v1.1.0`.
 
 - **The gate** (`extension/background/approval.js`).
   - `wait(sessionId)` asks about a session it hasn't seen, exactly as `check` does, then holds the call until an answer, 20 s (`WAIT_MS`), or the session being forgotten.
