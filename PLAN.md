@@ -348,7 +348,7 @@ Limits to write into `SECURITY.md`:
 
 ## Open items after Phase 5 (checked 2026-12-09)
 
-Phases 3, 4 and 5 each meet their "Done when" line; the tests named in their results exist and pass (after the fixes below, 380 unit tests with 369 passing and 11 skipped on Windows, and 68 of 68 end to end). What is still open, by phase:
+Phases 3, 4 and 5 each meet their "Done when" line; the tests named in their results exist and pass (after the fixes below, 382 unit tests with 371 passing and 11 skipped on Windows, and 69 of 69 end to end). What is still open, by phase:
 
 - **Phase 3**
   - The keyboard shortcut is checked by hand only: WebDriver BiDi key presses don't reach Firefox's shortcuts, and injecting keys at the OS level would act on whatever else is on screen. The toolbar popup itself now has an end-to-end test, except for trusted clicks in it, which BiDi can't reach.
