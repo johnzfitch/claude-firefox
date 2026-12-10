@@ -274,20 +274,20 @@ Rules for every item:
 1. **Keep reply nesting.** A Reddit thread of about 90 comments came out flat, so who answers whom had to be guessed from order. Indent each block two spaces per level of nesting, to at most eight levels. Start with nested list items, blockquotes, `article` elements and `role="comment"`. Old Reddit nests plain `div` elements, so check it there, and add a rule for repeated same-class containers only if that page needs it.
 2. **Fold rows of link-only controls.** Every Reddit comment ended with `permalinkembedsaveparentreportreply`, roughly 10–15% of the text. Fold a run of three or more adjacent short links with no text between them into one marker such as `[6 links]`. `find` and `read_page` still list them.
 3. **A `ref` argument** that returns only that element's text. Opening three collapsed threads meant reading the whole page again for about 3k characters of new text. It takes refs from `find` and `read_page`, frame refs included.
-4. **Text written twice.** Amazon writes each price once for screen readers and again in visible pieces marked `aria-hidden`, so `$16.24 / $16 / . / 24` appeared three or four times per item. Skip `aria-hidden="true"` subtrees, which is what a screen reader does. If duplicates remain on the fixture, also drop a line that exactly repeats the line before it. Don't use a looser rule: tables and lists repeat short values for real.
+4. **Text written twice.** Amazon writes each price once for screen readers and again in visible pieces marked `aria-hidden`, so `$16.24 / $16 / . / 24` appeared three or four times per item. Skip an `aria-hidden="true"` element only when a sibling carries the same text for screen readers, ignoring spaces. Don't skip every `aria-hidden` subtree: many sites mark the whole page that way while a dialog or cookie banner is open, and the result would be the banner and nothing else. If duplicates remain on the fixture, also drop a line that exactly repeats the line before it. Don't use a looser rule: tables and lists repeat short values for real.
 5. **Pages with no `<main>`.** Amazon's results page has none, so the whole `<body>` came back: filter sidebar, footer links and lines like "Test: add-to-cart-btn", about a third of 33k characters. When there is no main element, skip `nav`, `aside`, `footer` and their ARIA roles, and end with one line naming what was left out, readable through `ref`. Find out first what the "Test: …" lines are: text the page doesn't render shouldn't come back from any page.
 6. **Image-only pages.** Supreme's shop page has no text, so the result was only "No text content found". Say how many links and images the page has, and point to `find` or `read_page`.
-7. **JSON documents.** A 20-product Shopify feed was 77,627 characters, about 19k tokens; filtered in the shell it was about 1.5k. For a page whose whole body parses as JSON, return an outline by default: top-level keys, array lengths and one shortened sample item. Add a selection argument, such as `products[]` keeping `handle`, `tags` and `variants[].available`. It selects paths and keys only; nothing runs code in the page. Write down the path syntax and a size limit for parsing before building it.
+7. **JSON documents.** A 20-product Shopify feed was 77,627 characters, about 19k tokens; filtered in the shell it was about 1.5k. For a page whose whole body parses as JSON, a small document (up to about 2,000 characters) comes back whole, as the shipped JSON test expects. A larger one comes back as an outline by default: top-level keys, array lengths and one shortened sample item, with a line saying how to get the rest. Add a selection argument, such as `products[]` keeping `handle`, `tags` and `variants[].available`. It selects paths and keys only; nothing runs code in the page. Write down the path syntax and a size limit for parsing before building it.
 
 **`find`**
 
 8. **Long links.** Each Amazon result carried a link of about 250 characters, mostly tracking parameters, so twenty results cost about 2k tokens. Show at most about 100 characters: the origin and path, and the query only when the whole link fits. Don't drop queries outright, since some sites name the page there (`watch?v=…`) and Claude navigates by these links. The full link stays available from `read_page` with the ref.
 9. **Ranking.** Words are scored one at a time, so "Purchased before bought" matched twenty "Arrives before Christmas" labels, and "L size" missed a radio named just "L". Rank in this order: the query equals the element's whole name, however short; the name contains the query as a phrase; the name has every word; the name has some words. Drop the last group when a better one has results.
-10. **Hidden elements.** On Google Flights, "Done button" returned four Done buttons, three inside closed popups, and the first one clicked did nothing. Mark elements that aren't rendered "(hidden)" and rank them last. Don't drop them: `file_upload` needs hidden file inputs, and shops hide their real radios behind labels. Not rendered means `display: none`, `visibility: hidden`, `inert` or inside a closed `details`. `aria-hidden` alone doesn't count, since such an element can be visible and clickable. A hidden input whose label is visible counts as visible, and is shown with its label's text.
+10. **Hidden elements.** On Google Flights, "Done button" returned four Done buttons, three inside closed popups, and the first one clicked did nothing. Find out first how those three buttons were hidden; the rule below is a starting point until then. Mark elements that aren't rendered "(hidden)" and rank them last. Don't drop them: `file_upload` needs hidden file inputs, and shops hide their real radios behind labels. `read_page` already has a visibility rule for its interactive filter (`isVisible` in `content/tree.js`, plus a check for `aria-hidden`). Make one shared definition and use it in both tools, with one addition: a hidden input whose label is visible counts as visible, and is shown with its label's text.
 
 **`read_page`**
 
-11. **Styled radios.** With `filter: "interactive"`, a Shopify product page listed no size control at all, because the real radios are hidden behind their labels. Use the same rule as item 10: list a hidden input whose label is visible.
+11. **Styled radios.** With `filter: "interactive"`, a Shopify product page listed no size control at all, because the real radios are hidden behind their labels. Use the shared definition from item 10, so a hidden input whose label is visible is listed.
 
 **`computer`**
 
@@ -300,7 +300,7 @@ Rules for every item:
   - A background `fetch` was considered and dropped: the site filter doesn't cover it, a redirect could reach a listed site, it uses the default cookie store whatever the tab's container, and it sends a second request.
 - **Still open on it:**
   - **JSON Lines.** Firefox's documentation says the viewer also handles JSON Lines (`application/jsonl`, `application/x-ndjson` and similar). The listener leaves those types alone. Check in Nightly whether the viewer starts for them, and add them if so.
-  - **Cost on normal tabs.** The listener is an `async` function, so every top-level load in every tab waits on a promise. Return at once when the response isn't JSON, as the site filter does when it has nothing to refuse.
+  - **A tidy-up for normal tabs.** The listener is an `async` function, so it answers every top-level load in every tab with a promise. Firefox consults a blocking listener on every such load either way, so this is small. Return at once when the response isn't JSON, as the site filter does when it has nothing to refuse; no difference has been measured.
   - **A tab moved into the session while it shows the viewer** stays unreadable until it is reloaded. The error should say so.
   - **JSON in a frame** is not covered; only top-level loads are changed. Leave it unless a real page needs it.
 
@@ -308,7 +308,7 @@ Measured on Amazon: searching, choosing among 52 listings and changing the cart 
 
 **Done when:**
 
-- Every numbered item has a fixture and a test, and its character count before and after is recorded here.
+- Every numbered item has a fixture and a test. For items 1 to 8 and 12, the character count before and after is recorded here. For items 9 to 11, the test shows the right element listed first, and hidden ones marked and last.
 - The three open JSON points are settled: JSON Lines checked, the listener returns at once for other types, and the moved-tab error is worded.
 - The Shopify feed read through a selection costs about 1.5k tokens.
 - The Reddit thread and the Amazon search are read once more live, as a check on the fixtures, with the token counts recorded.
@@ -326,12 +326,12 @@ Two kinds of check need different handling, and a third needs none:
 
 What the add-on does:
 
-- **Recognize** the first two kinds when a page loads and when its content changes: known addresses and titles for whole-page checks, and the known frames for checks inside a page. The list is best-effort. A check it misses behaves as today: Claude stops and asks.
+- **Recognize** the first two kinds in the background, at the time of each call, from what the dispatcher already reads for the site list: the tab's address and title, and its frames' addresses from `webNavigation.getAllFrames`. Whole-page checks are known addresses and titles; checks inside a page are known frame addresses. Nothing is added to pages for this, which a watcher in every page would do, against Phase 5. The list is best-effort. A check it misses behaves as today: Claude stops and asks.
 - **Refuse, in the add-on, what belongs to the user.** This makes the limit something the add-on enforces, like Phase 3's controls, and not only Claude's own judgment.
-  - Whole-page: refuse clicks, typing, keys, `form_input` and `file_upload` on that tab with a handoff message. Reading, screenshots, `navigate` and `tabs_close` still work, so Claude can see the page and can leave it.
-  - Inside a page: refuse only clicks and keys aimed inside the check. Everything else on the page works, and each result on that tab carries one line saying the check is the user's.
+  - Whole-page: written like the site check, as a refusal of every tab-scoped call except a named set. The set is the reading tools (`read_page`, `get_page_text`, `find`, the two log tools), `computer`'s `screenshot`, `zoom` and `wait`, `navigate` and `tabs_close`. So clicks, typing, keys, scrolling, hover, drag, `form_input` and `file_upload` are refused with a handoff message, a `browser_batch` stops at its first refused step, and Claude can still see the page and leave it.
+  - Inside a page: refuse only pointer and key actions aimed inside the check's frame, whether given by ref or by coordinate. Everything else on the page works, and each result on that tab carries one line saying the check is the user's.
 - **Tell the user.** The pill that Claude's tabs already show changes to say the page needs them. The window asks for attention in the taskbar; it isn't pulled to the front. Recognition depends on what the page contains, so a page can imitate a check, and it shouldn't be able to put a window over what the user is doing. Ask at most once per page load.
-- **Let Claude carry on by itself.** The add-on can't wake Claude; a tool call is the only way Claude hears anything. So `computer`'s `wait` action, on a tab with a check waiting, returns as soon as the check is gone and says so. The handoff message tells Claude to wait that way, and to ask the user only after a few waits.
+- **Let Claude carry on by itself.** The add-on can't wake Claude; a tool call is the only way Claude hears anything. So `computer`'s `wait` action, on a tab with a check waiting, looks again about once a second, and returns as soon as the check is gone and says so. The handoff message tells Claude to wait that way, and to ask the user only after a few waits.
 
 Limits to write into `SECURITY.md`:
 
@@ -340,7 +340,7 @@ Limits to write into `SECURITY.md`:
 
 **Done when:**
 
-- Fixtures that imitate each kind (no real CAPTCHA) show: a whole-page check refuses input with the handoff message, and still allows reading, `navigate` and `tabs_close`; a form with a check inside it can be filled, and a click inside the check is refused; a background badge changes nothing.
+- Fixtures that imitate each kind (no real CAPTCHA) show: a whole-page check refuses every tool outside the named set with the handoff message, checked by looping over the tool list as the approval test does, and still allows reading, `navigate` and `tabs_close`; a form with a check inside it can be filled, and a click inside the check is refused by ref and by coordinate; a background badge changes nothing.
 - `wait` returns early when the check element is removed, and input works again.
 - Attention is asked once per page load, in a test.
 - The pill's wording and the taskbar attention are seen in Nightly by hand.
@@ -352,8 +352,8 @@ Phases 3, 4 and 5 each meet their "Done when" line; the tests named in their res
 
 - **Phase 3**
   - The toolbar popup itself and the keyboard shortcut are checked by hand only; WebDriver BiDi can't reach either.
-  - The approval window sometimes doesn't get focus in the test Firefox, so Allow never enables and the run fails. It failed two of six full runs in Phase 4 and none of the seven full local runs since. Not fixed.
-  - Prompts can repeat without limit, and a program that claims Claude Code's session ID first locks it out until restart. Both are in `SECURITY.md`.
+  - The approval window sometimes doesn't get focus in the test Firefox, so Allow never enables and the run fails. It failed two of six full runs in Phase 4. None of the eight full local runs since showed it (the first of those failed on two other tests, fixed the same day). Not fixed.
+  - Prompts can repeat without limit, and a program that claims Claude Code's session ID first locks it out until restart. The first was already in `SECURITY.md`; the second was added there on 2026-12-09.
   - Nothing has been run in Zen.
 - **Phase 4**
   - A page Claude may use can still send `fetch`, XHR, image and script requests to a listed site. In `SECURITY.md`.
@@ -363,10 +363,11 @@ Phases 3, 4 and 5 each meet their "Done when" line; the tests named in their res
 - **Phase 5**
   - Sites can still detect the add-on by probing the replaced functions. Every page still sends the background one message, and holds up to 200 console entries until the answer.
   - The clean-up of tabs left open across the update was checked in the test Firefox only. In the daily Nightly, a normal tab's console should print `[false, false, false]` for the two markers and an own `addEventListener`.
+  - The JSON change (`c7ddbd9`) hasn't been tried in the daily Nightly: it needs the add-on reinstalled, and then a JSON page opened in a Claude tab with the viewer on.
   - The new tool descriptions haven't been seen live. The installed bridge has them, but the Claude Code session that was open across the reinstall still showed the old wording after reconnecting. Check in a new session.
 - **Across phases**
   - The version is still 0.4.0, the same as upstream and as every build so far, so two builds can't be told apart in `about:addons`. Give the fork its own version and raise it with each reinstall.
-  - Upstream never adopts popup windows into a session (found in Phase 4). It is a bug, not a security issue, and hasn't been reported.
+  - Two findings haven't been reported upstream, though decision 4 says to report. Upstream keeps console and network logs for every tab, so a tab moved into a session brings its earlier history: shown in Phase 5, where the test found five earlier console messages on the old code. And upstream never adopts popup windows into a session (Phase 4), which is a bug, not a security issue.
 
 ## Phase 6: daily use and upkeep (small)
 
