@@ -153,11 +153,13 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
   async function recover(sessionId) {
     const rec = await scan(sessionId);
     if (!rec) return null;
-    // Marks made before an add-on reload. The session's other tabs are noted as its own, which tabs from before 1.3.0 weren't.
+    // Marks made before an add-on reload. The session's other tabs are noted as its own, which tabs from before 1.2.0
+    // weren't; a tab arrived is still deciding about is left to it.
     for (const windowId of rec.windows) {
       for (const tab of await api.tabs.query({ windowId }).catch(() => [])) {
+        if (outside.has(tab.id)) continue;
         if (await api.sessions.getTabValue?.(tab.id, OUTSIDE_KEY)?.catch(() => undefined)) outside.add(tab.id);
-        else if (ownWindow(rec, windowId)) stamp(rec, [tab.id]);
+        else if (ownWindow(rec, windowId) && !outside.has(tab.id)) stamp(rec, [tab.id]);
       }
     }
     if (records.has(sessionId)) return records.get(sessionId);
@@ -303,6 +305,8 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
     arrived(tab) {
       const pageOpened = tab.openerTabId != null && !outside.has(tab.openerTabId);
       if (pageOpened || ours.delete(tab.id)) return Promise.resolve(false);
+      // The stored value is read before anything else can write one, so only a value Firefox restored counts.
+      const stamped = api.sessions.getTabValue?.(tab.id, OWNED_KEY)?.catch(() => undefined);
       if (sessionOfWindow(tab.windowId)) mark(tab.id);
       else outside.add(tab.id);
       return (async () => {
@@ -317,7 +321,7 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
           outside.delete(tab.id);
           return false;
         }
-        if (owner === (await api.sessions.getTabValue?.(tab.id, OWNED_KEY)?.catch(() => undefined))) {
+        if (owner === (await stamped)) {
           unmark(tab.id);
           return false;
         }
@@ -420,6 +424,8 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
       if (!rec) return [];
       const tabs = await tabsOf(rec).catch(() => []);
       for (const windowId of rec.windows) await api.sessions.removeWindowValue(windowId, keyOf(rec, windowId)).catch(() => {});
+      // The window is the user's now, and a later session with the same ID mustn't take a reopened tab from it.
+      for (const tab of tabs) api.sessions.removeTabValue?.(tab.id, OWNED_KEY)?.catch(() => {});
       records.delete(sessionId);
       onWindowsChanged();
       if (rec.grouped) {

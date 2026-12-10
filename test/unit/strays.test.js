@@ -17,7 +17,7 @@ function fakeBrowser({ lateEvents = false } = {}) {
   const windowValues = new Map();
   const tabValues = new Map();
   const log = [];
-  const hooks = { created: () => {}, attached: () => {} };
+  const hooks = { created: () => {}, attached: () => {}, query: () => {} };
   const copy = (t) => ({ ...t });
   const addTab = (props) => {
     const tab = { id: nextTab++, url: "about:blank", title: "New Tab", active: false, incognito: false, groupId: -1, ...props };
@@ -84,7 +84,10 @@ function fakeBrowser({ lateEvents = false } = {}) {
         if (!tabs.has(id)) throw new Error(`Invalid tab ID: ${id}`);
         return copy(tabs.get(id));
       },
-      query: async ({ windowId }) => [...tabs.values()].filter((t) => t.windowId === windowId).map(copy),
+      query: async ({ windowId }) => {
+        hooks.query(windowId);
+        return [...tabs.values()].filter((t) => t.windowId === windowId).map(copy);
+      },
       move: async (id, { windowId }) => {
         if (api.tabs.failMove) throw new Error("can't move");
         tabs.get(id).windowId = windowId;
@@ -283,6 +286,37 @@ test("a reopened tab is Claude's only in its own session's window, and only whil
   const back = browser.reopen(browser.tabs.get(second.id), session.windowId);
   await settled();
   assert.equal(browser.tabs.get(back.id).windowId, 1);
+});
+
+test("a link that lands while a call is loading the session after an add-on reload is not taken for Claude's", async () => {
+  const browser = fakeBrowser();
+  const first = setup(browser);
+  const session = await openSession(first.sessions);
+  await first.settled();
+  const { sessions, settled } = setup(browser);
+  browser.api.tabs.failMove = true;
+  // The link lands just as the session's next call lists the window's tabs to load the session.
+  let link;
+  browser.hooks.query = (windowId) => {
+    if (windowId !== session.windowId || link) return;
+    link = browser.appear({ windowId });
+  };
+  const ctx = await sessions.context(ID);
+  assert.ok(link);
+  await settled();
+  assert.equal(ctx.availableTabs.some((t) => t.tabId === link.id), false);
+  await assert.rejects(sessions.ownedTab(ID, link.id), /not in this session's window/);
+  assert.equal(browser.tabValues.has(`${link.id}:claudeTab`), false);
+});
+
+test("a session that ends leaves its tabs unnoted, so a later session with the same ID can't take one back", async () => {
+  const browser = fakeBrowser();
+  const { sessions, settled } = setup(browser);
+  const session = await openSession(sessions);
+  await settled();
+  assert.equal(browser.tabValues.get(`${session.tabId}:claudeTab`), ID);
+  await sessions.close(ID);
+  assert.equal(browser.tabValues.has(`${session.tabId}:claudeTab`), false);
 });
 
 test("a tab of Claude's reopened after an add-on reload, before the session's next call, is still Claude's", async () => {

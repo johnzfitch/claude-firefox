@@ -430,10 +430,11 @@ describe("console and network", () => {
       await h.bidi.send("browsingContext.navigate", { context: addon, url: h.bidi.addonPage(PANEL_PAGE), wait: "complete" });
       // As Ctrl+Shift+T would: Firefox reopens the tab in its window, with a new ID and no opener.
       const reopened = await ext(`browser.sessions.getRecentlyClosed().then((list) => list.find((c) => c.tab?.url.includes("basic.html?reopen"))).then((c) => browser.sessions.restore(c.tab.sessionId)).then((s) => s.tab.id)`);
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      assert.equal(await ext(`browser.tabs.get(${reopened}).then((t) => t.windowId)`), windowId);
-      const listed = textOf(await h.call("tabs_context", {}));
-      assert.match(listed.split("\n")[0], new RegExp(`"tabId":${reopened},"title":"[^"]*","url":"[^"]*basic\\.html\\?reopen"`));
+      await eventually(async () => {
+        assert.equal(await ext(`browser.tabs.get(${reopened}).then((t) => t.windowId)`), windowId);
+        const listed = textOf(await h.call("tabs_context", {}));
+        assert.match(listed.split("\n")[0], new RegExp(`"tabId":${reopened},"title":"[^"]*","url":"[^"]*basic\\.html\\?reopen"`));
+      });
       assert.match(textOf(await h.call("get_page_text", { tabId: reopened })), /./);
       await h.call("tabs_close", { tabId: reopened });
     } finally {
