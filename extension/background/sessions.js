@@ -2,15 +2,23 @@ import { shownAddress } from "./urls.js";
 
 const COLORS = ["orange", "blue", "green", "purple", "cyan", "pink", "yellow", "red"];
 const KEY = "claudeSession";
+// Kept on a tab that appeared in a session's window without Claude opening it, so the mark outlives an add-on reload.
+const OUTSIDE_KEY = "claudeOutside";
 const STATUS_SUFFIX = { new: "", busy: " · working", idle: "" };
 export const tagOf = (sessionId) => `Claude · ${sessionId.slice(0, 4)}`;
 export const NO_SESSION_MESSAGE = "This session has no window yet. Call tabs_context with createIfEmpty: true first.";
 export const NEEDS_GROUPS_MESSAGE = "Claude sessions in this browser need tab groups. Set browser.tabs.groups.enabled to true in about:config.";
 
 // A grouped session lives in a tab group of the user's window and owns only the tabs in that group, plus its popup windows.
-// titleOf gives the title Claude is shown for a tab. onWindowsChanged runs whenever a session gains or loses a window.
-export function createSessions(api, { onLoaded = () => {}, grouped = false, titleOf = (tab) => tab.title, onWindowsChanged = () => {} } = {}) {
+// titleOf gives the title Claude is shown for a tab. onWindowsChanged runs whenever a session gains or loses a window,
+// and onOutside whenever a tab is marked or unmarked as the user's (see arrived).
+export function createSessions(api, { onLoaded = () => {}, grouped = false, titleOf = (tab) => tab.title, onWindowsChanged = () => {}, onOutside = () => {} } = {}) {
   const records = new Map();
+  // Tabs in a session's window that are the user's, not Claude's (see arrived).
+  const outside = new Set();
+  // Tabs the add-on opened, and its tab and window creations still under way.
+  const ours = new Set();
+  const pending = new Set();
   const creating = new Map();
   const recovering = new Map();
   let opening = Promise.resolve();
@@ -25,7 +33,35 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
     return { id: sessionId, main: null, windows: new Set(), grouped: false, groupId: null, color: null, status: "new", stopped: false, known: null };
   }
 
-  const owns = (rec, tab) => rec.windows.has(tab.windowId) && !(rec.grouped && tab.windowId === rec.main && tab.groupId !== rec.groupId);
+  const owns = (rec, tab) => !outside.has(tab.id) && rec.windows.has(tab.windowId) && !(rec.grouped && tab.windowId === rec.main && tab.groupId !== rec.groupId);
+
+  // The session whose own window this is: its window, or a popup window one of its pages opened. A grouped session's
+  // window is the user's.
+  const sessionOfWindow = (windowId) => [...records.values()].find((rec) => rec.windows.has(windowId) && !(rec.grouped && windowId === rec.main)) ?? null;
+
+  // Every tab and window the add-on opens goes through this, so that arrived can tell them from the user's.
+  function ownOpen(creation, tabIdsOf) {
+    const recorded = creation.then((result) => {
+      for (const id of tabIdsOf(result)) ours.add(id);
+      return result;
+    });
+    const settled = recorded.then(() => {}, () => {});
+    pending.add(settled);
+    settled.then(() => pending.delete(settled));
+    return recorded;
+  }
+
+  function mark(tabId) {
+    outside.add(tabId);
+    onOutside(tabId);
+    api.sessions.setTabValue?.(tabId, OUTSIDE_KEY, true)?.catch(() => {});
+  }
+
+  function unmark(tabId) {
+    outside.delete(tabId);
+    onOutside(tabId);
+    api.sessions.removeTabValue?.(tabId, OUTSIDE_KEY)?.catch(() => {});
+  }
 
   function register(rec) {
     rec.color ??= COLORS[nextColor++ % COLORS.length];
@@ -95,6 +131,12 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
   async function recover(sessionId) {
     const rec = await scan(sessionId);
     if (!rec) return null;
+    // Marks made before an add-on reload.
+    for (const windowId of rec.windows) {
+      for (const tab of await api.tabs.query({ windowId }).catch(() => [])) {
+        if (await api.sessions.getTabValue?.(tab.id, OUTSIDE_KEY)?.catch(() => undefined)) outside.add(tab.id);
+      }
+    }
     if (records.has(sessionId)) return records.get(sessionId);
     register(rec);
     onLoaded(sessionId);
@@ -118,7 +160,7 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
   function openWindow() {
     const opened = opening.then(async () => {
       const previous = await api.windows.getLastFocused().catch(() => null);
-      const win = await api.windows.create({ url: "about:blank", focused: false });
+      const win = await ownOpen(api.windows.create({ url: "about:blank", focused: false }), (w) => (w.tabs ?? []).map((t) => t.id));
       if (previous?.focused) await api.windows.update(previous.id, { focused: true }).catch(() => {});
       return win;
     });
@@ -135,7 +177,7 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
       let win = await api.windows.getLastFocused({ windowTypes: ["normal"] });
       if (popupOfSession(win.id)) win = (await api.windows.getAll({ windowTypes: ["normal"] })).find((w) => !popupOfSession(w.id));
       if (!win) throw new Error("There is no window for this session's tab: every open window belongs to another Claude session.");
-      const tab = await api.tabs.create({ windowId: win.id, url: "about:blank", active: false });
+      const tab = await ownOpen(api.tabs.create({ windowId: win.id, url: "about:blank", active: false }), (t) => [t.id]);
       rec.main = win.id;
       tabIds = [tab.id];
     } else {
@@ -179,7 +221,7 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
     async createTab(sessionId) {
       const rec = await find(sessionId);
       if (!rec) throw new Error(NO_SESSION_MESSAGE);
-      const tab = await api.tabs.create({ windowId: rec.main, url: "about:blank", active: !rec.grouped });
+      const tab = await ownOpen(api.tabs.create({ windowId: rec.main, url: "about:blank", active: !rec.grouped }), (t) => [t.id]);
       if (!(await joinGroup(rec, [tab.id])) && rec.grouped) {
         await api.tabs.remove(tab.id).catch(() => {});
         throw new Error("The new tab could not join this session's tab group.");
@@ -218,6 +260,40 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
       onWindowsChanged();
       await persist(rec, tab.windowId).catch(() => {});
     },
+
+    // For tabs.onCreated, before anything else looks at the tab. A tab that appears in a session's own window is Claude's
+    // when a page of Claude's opened it (Firefox names the opener) or the add-on did. Any other, such as a link from another program
+    // that Firefox put in the window used last, or a tab the user opened there, is the user's. It is marked at once, before
+    // anything is awaited, so that no check counts it as Claude's even for a moment, and unmarked if the add-on turns out to
+    // have opened it. Resolves to true for a tab that stays marked, which the caller moves to the user's window.
+    arrived(tab) {
+      const pageOpened = tab.openerTabId != null && !outside.has(tab.openerTabId);
+      if (pageOpened || ours.delete(tab.id) || !sessionOfWindow(tab.windowId)) return Promise.resolve(false);
+      mark(tab.id);
+      return Promise.all([...pending]).then(() => {
+        if (!ours.delete(tab.id)) return outside.has(tab.id);
+        unmark(tab.id);
+        return false;
+      });
+    },
+
+    // For tabs.onAttached. A marked tab stays marked in memory after it is moved out, since a check that read the tab a
+    // moment before the move would otherwise see it in Claude's window and unmarked. The stored mark is only for a tab still
+    // in Claude's window, so it goes. Dragging the tab into a session's window hands it over, like any other tab.
+    attached(tabId, windowId) {
+      if (!outside.has(tabId)) return;
+      if (sessionOfWindow(windowId)) unmark(tabId);
+      else api.sessions.removeTabValue?.(tabId, OUTSIDE_KEY)?.catch(() => {});
+    },
+
+    removed(tabId) {
+      outside.delete(tabId);
+      ours.delete(tabId);
+    },
+
+    isOutside: (tabId) => outside.has(tabId),
+
+    isSessionWindow: (windowId) => sessionOfWindow(windowId) != null,
 
     // Only sessions a call has loaded count, so windows restored from a session that ended without session_closed stay inert.
     async sessionOfTab(tab) {

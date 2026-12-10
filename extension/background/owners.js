@@ -12,6 +12,8 @@ export function createOwners({ api, sessions }) {
 
   async function lookup(tabId) {
     const tab = await api.tabs.get(tabId);
+    // A tab in Claude's window that is the user's (sessions.arrived) isn't Claude's through its opener either.
+    if (sessions.isOutside?.(tabId)) return null;
     const own = await sessions.sessionOfTab(tab);
     const openerId = tab.openerTabId ?? sources.get(tabId);
     if (own || openerId == null) return own;
@@ -36,6 +38,7 @@ export function createOwners({ api, sessions }) {
   return {
     // Resolves to the session's ID, or null.
     sessionOf,
+    forget,
     opened(tabId, sourceTabId) {
       sources.set(tabId, sourceTabId);
       forget(tabId);

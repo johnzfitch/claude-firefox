@@ -542,6 +542,35 @@ The bridge doesn't change, so only the add-on needs reinstalling. The README's "
 - By hand in the daily Nightly: with Claude's window used last, a link clicked in another program opens in your window.
 - The full unit and end-to-end suites pass, and CI is green.
 
+**Probes, 2026-12-10** (test Firefox, Nightly 164; the notes are in `.baseline/probe-5d*.txt`).
+
+- **Probe 3, sending the test Firefox a real outside link: no reliable way.** Starting its binary again with the test profile and an address delivered the link 1 time in 15: `-new-tab` 1 of 6, `-url` 0 of 3, and `-osint -url` 0 of 6, every one of which exited with code 127. Why `-osint` fails alongside `-profile` isn't known; that it refuses extra arguments is a guess. Without `-profile`, `firefox.exe -osint -url <address>`, as Windows runs it for a clicked link, goes to the daily Nightly instead.
+- **Probe 2, what `tabs.onCreated` reports:**
+
+  | How the tab appeared | Opener | Other |
+  |---|---|---|
+  | `target=_blank` link, with or without `noopener` | the session tab | `onCreatedNavigationTarget` follows |
+  | Popup window | none | a new window; `onCreatedNavigationTarget` follows |
+  | New-tab link Claude clicks (`tabs.create` with an opener) | the session tab | title is the address |
+  | `tabs_create` (the add-on's `tabs.create`) | none | active |
+  | A tab opened through WebDriver BiDi, standing in for Ctrl+T | none | not active |
+  | The one outside link delivered | none | not active; address `about:blank`, title the link's address |
+  | A reopened closed tab | none | its old title; a `forward_back` navigation follows |
+
+  So the add-on's own tabs look like a stranger's when they appear, and the title can't be used to tell them apart. Ctrl+T itself couldn't be pressed (BiDi can't), so it isn't known whether it can be told from an outside link.
+- **Probe 1, which window gets an outside link: unanswered** for the states that matter. `windows.getLastFocused` follows the focus, including a click in Claude's window. The one link sent to the daily Nightly during this session, `https://example.com/?probe-5d-daily-1`, did not land in Claude's window. The rule below doesn't depend on probe 1, so the second layer waits.
+
+**What was built (version 1.2.0).**
+
+- `sessions.arrived`, called from the first `tabs.onCreated` listener, marks a tab as yours before anything is awaited when it appears in a session's own window with no opener, or with a marked tab as its opener. `owns` refuses a marked tab, which covers every caller listed above.
+- Every tab and window the add-on opens goes through `ownOpen`, which records the IDs it gets back. `arrived` waits for the creations under way and unmarks a tab the add-on turns out to have opened. A per-window "expecting a tab" note was rejected: an outside link arriving at that moment would take the note and become Claude's.
+- The mark is kept on the tab (`sessions.setTabValue`, key `claudeOutside`) and read back when a session is recovered after an add-on reload. Marking or unmarking clears the tab's entry in `owners.js`, which also refuses a marked tab outright, so its opener can't make it Claude's.
+- `strays.js` moves a marked tab to the normal window you focused last that isn't a session's, tracked with `windows.onFocusChanged`, or to any such window after a reload, or to a new window of its own. A private tab only goes to a private window. The tab is selected and its window focused.
+- The mark stays in memory after the move, so a check that read the tab just before it isn't fooled; only the stored mark goes. Dragging the tab into a session's window later unmarks it: a handover, as before.
+- **Ctrl+T:** every tab Claude didn't open is moved, including Ctrl+T and a reopened closed tab in Claude's window. Telling Ctrl+T apart wasn't possible (probe 2). If you'd rather Claude keep those, say so; it would need a way to tell them apart first.
+- **Tests.** `test/unit/strays.test.js` (9 tests) covers the mark before any await, the add-on's own tabs with the event before and after `tabs.create` resolves, page-opened tabs, the drag-in handover, a failed move, a tab opened by a marked tab, the reload, the window choice (last focused, never a session's, private, none) and the `owners.js` check. The end-to-end test opens the tab with `tabs.create` from an add-on page, which loads at once as an outside link does; it fails on 1.1.0. `openPanel` now opens a window, since its BiDi tab landed in Claude's window and the move broke BiDi's handle on it.
+- Still to do: the hand check in the daily Nightly (Done when, item 5).
+
 ## Open items after Phase 5 (checked 2026-12-09, updated 2026-12-10)
 
 Phases 3, 4 and 5 each meet their "Done when" line; the tests named in their results exist and pass (after the fixes below, 382 unit tests with 371 passing and 11 skipped on Windows, and 69 of 69 end to end). Phase 5a is built (1.1.0); 5b, 5c and 5d are not, apart from 5b's JSON change. What is still open in the built phases:
@@ -622,7 +651,7 @@ Decided by you on 2026-12-10:
 Phases 0 → 1 → 2 are the minimum for safe daily use and are mostly small, well-tested changes. Phases 3 and 4 add the user-facing controls and are the bulk of the new code. Phase 5's hard part is optional. Phases 5a to 5d came out of daily use, and none blocks Phase 6, whose install is already done. Build them in this order:
 
 - **5a** (small, built as 1.1.0) lets Claude hear your Allow without being told. It changes no limit.
-- **5d** (small to medium) keeps links you click elsewhere out of Claude's window. It comes second because it closes a way for Claude to read a tab you never meant to hand over.
+- **5d** (small to medium, built as 1.2.0) keeps links you click elsewhere out of Claude's window. It comes second because it closes a way for Claude to read a tab you never meant to hand over.
 - **5b** (medium) makes results cheaper to read and changes no limit.
 - **5c** (small to medium) adds a limit: the add-on refuses input to human checks. It comes last because it uses 5b's visibility rule.
 

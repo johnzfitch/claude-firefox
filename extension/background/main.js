@@ -17,6 +17,7 @@ import { createJsonText } from "./jsontext.js";
 import { REFUSED_TITLE, createSitePolicy, createSiteSettings } from "./sites.js";
 import { HIDDEN_TITLE, hidesPage } from "./urls.js";
 import { createStops } from "./stops.js";
+import { createStrays } from "./strays.js";
 import { logTools } from "./tools/logs.js";
 import { pageTools } from "./tools/page.js";
 import { computerTool } from "./tools/computer.js";
@@ -30,7 +31,15 @@ const grouped = api.runtime.getBrowserInfo().then((info) => info.zen != null, ()
 const sites = createSitePolicy(api.storage.local);
 // A tab on a site Claude may not use shows Claude its address but not its title.
 const titleOf = (tab) => (sites.refusal(tab.url) ? REFUSED_TITLE : hidesPage(tab.url) ? HIDDEN_TITLE : tab.title);
-const sessions = createSessions(api, { grouped, titleOf, onWindowsChanged: () => owners.reset(), onLoaded: (sessionId) => { presence.refreshSession(sessionId).catch(() => {}); } });
+const sessions = createSessions(api, { grouped, titleOf, onWindowsChanged: () => owners.reset(), onOutside: (tabId) => owners.forget(tabId), onLoaded: (sessionId) => { presence.refreshSession(sessionId).catch(() => {}); } });
+// Registered before every other tab listener, so that a tab that appears in Claude's window without Claude opening it is
+// marked as the user's before anything else looks at it.
+const strays = createStrays({ api, sessions });
+strays.install();
+api.tabs.onCreated.addListener((tab) => {
+  strays.created(tab).catch(() => {});
+  sessions.adoptOpened(tab).catch(() => {});
+});
 const activity = createActivity({ api, content });
 const capture = createCapture({ api, content });
 const stops = createStops(api.storage.local);
@@ -52,9 +61,6 @@ const dialogs = createDialogLog();
 installLogListeners(api, store, owners);
 presence.install();
 
-api.tabs.onCreated.addListener((tab) => {
-  sessions.adoptOpened(tab).catch(() => {});
-});
 // Firefox gives a tab it opens as a popup window no openerTabId; this event names the page that opened it.
 api.webNavigation.onCreatedNavigationTarget.addListener(({ tabId, sourceTabId }) => {
   owners.opened(tabId, sourceTabId);

@@ -388,6 +388,35 @@ describe("console and network", () => {
     }
   });
 
+  test("a tab that appears in Claude's window without Claude opening it goes to the user's window, and Claude never sees it", async () => {
+    const { windowId, availableTabs } = JSON.parse(textOf(await h.call("tabs_context", {})).split("\n")[0]);
+    const claudeTab = availableTabs[0].tabId;
+    const { context: addon } = await h.bidi.send("browsingContext.create", { type: "window" });
+    const ext = async (expression) => (await h.bidi.send("script.evaluate", { expression, target: { context: addon }, awaitPromise: true })).result.value;
+    try {
+      await h.bidi.send("browsingContext.navigate", { context: addon, url: h.bidi.addonPage(PANEL_PAGE), wait: "complete" });
+      // The user's window is the one they used last.
+      const userWindow = await ext(`browser.windows.getCurrent().then((w) => browser.windows.update(w.id, { focused: true })).then((w) => w.id)`);
+      // A tab opened in Claude's window by someone other than the background, as Firefox opens a link from another program.
+      // It starts loading at once, as such a link does.
+      const strayId = await ext(`browser.tabs.create({ windowId: ${windowId}, url: ${JSON.stringify(`${h.fixtures.a}/console.html?stray`)}, active: false }).then((t) => t.id)`);
+      await eventually(async () => assert.deepEqual(JSON.parse(await ext(`browser.tabs.get(${strayId}).then((t) => JSON.stringify([t.windowId, t.active]))`)), [userWindow, true]));
+      // Claude was never told of it, can't list it and can't use it.
+      const next = textOf(await h.call("get_page_text", { tabId: claudeTab }));
+      assert.doesNotMatch(next, new RegExp(`Tabs changed.*\\b${strayId}\\b`));
+      assert.doesNotMatch(next, /stray/);
+      const listed = JSON.parse(textOf(await h.call("tabs_context", {})).split("\n")[0]);
+      assert.equal(listed.availableTabs.some((t) => t.tabId === strayId), false);
+      assert.match(textOf(await h.call("read_console_messages", { tabId: strayId })), /is not in this session's window/);
+      // Dragging it into Claude's window afterwards still hands it over.
+      await ext(`browser.tabs.move(${strayId}, { windowId: ${windowId}, index: -1 }).then(() => true)`);
+      await eventually(async () => assert.equal(JSON.parse(textOf(await h.call("tabs_context", {})).split("\n")[0]).availableTabs.some((t) => t.tabId === strayId), true));
+      await h.call("tabs_close", { tabId: strayId });
+    } finally {
+      await h.bidi.send("browsingContext.close", { context: addon }).catch(() => {});
+    }
+  });
+
   test("a tab moved into the session can go back to a data: page, which Claude then can't use", async () => {
     const { windowId } = JSON.parse(textOf(await h.call("tabs_context", {})).split("\n")[0]);
     const { context: outside } = await h.bidi.send("browsingContext.create", { type: "window" });
@@ -841,9 +870,10 @@ describe("session approval", () => {
 });
 
 describe("toolbar panel", () => {
-  // The panel's own page, opened in a tab outside every session, where WebDriver BiDi can press its buttons.
+  // The panel's own page, opened in a window outside every session, where WebDriver BiDi can press its buttons. A new tab
+  // would open in the window used last, which can be Claude's, and the add-on moves such a tab to the user's window.
   async function openPanel() {
-    const { context } = await h.bidi.send("browsingContext.create", { type: "tab" });
+    const { context } = await h.bidi.send("browsingContext.create", { type: "window" });
     await h.bidi.send("browsingContext.navigate", { context, url: h.bidi.addonPage(PANEL_PAGE), wait: "complete" });
     return context;
   }
