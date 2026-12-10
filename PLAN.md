@@ -364,7 +364,7 @@ Phases 3, 4 and 5 each meet their "Done when" line; the tests named in their res
 - **Phase 5**
   - Sites can still detect the add-on by probing the replaced functions. Every page still sends the background one message, and holds up to 200 console entries until the answer. Accepted: the spike measured both ways of installing the hooks only in Claude's tabs (0 of 60 and 21 of 60 early messages kept), and you chose to keep the hooks in every page with no marks.
   - The clean-up of tabs left open across the update was checked in the test Firefox only. In the daily Nightly, a normal tab that was open before the update should print `[false, false, false]` in its console for the two markers and an own `addEventListener`. Only you can run that, and only in a tab that predates the update.
-  - The JSON change (`c7ddbd9`) is installed in the daily Nightly (its file is in the profile's copy of the add-on), and it reads JSON pages, `api.github.com/rate_limit` included, in the test Firefox. A read of that page in the daily Nightly failed at 02:16 UTC on 2026-12-10, but the add-on was reinstalled at 02:19 (its `updateDate` in the profile's `extensions.json`), so the failed read ran on the old build. Still to see: a JSON page read as text in a Claude tab of the daily Nightly.
+  - *Confirmed 2026-12-10:* after reinstalling the build with the panel's Allow (checked in the profile's copy of the add-on), `get_page_text` on `api.github.com/rate_limit` in a Claude tab of the daily Nightly returned the JSON as text. An earlier failed read had run on the old build.
   - *Confirmed 2026-12-09:* a Claude Code session started after the reinstall shows the new tool descriptions.
 - **Across phases**
   - The version is still 0.4.0, the same as upstream and as every build so far, so two builds can't be told apart in `about:addons`. Give the fork its own version and raise it with each reinstall.
@@ -385,6 +385,8 @@ Phases 3, 4 and 5 each meet their "Done when" line; the tests named in their res
 - **Screenshots and page text are not redacted.** Only password, one-time-code and card fields are hidden, and only in `read_page` and `form_input`.
 
 ## Possible later work
+
+- **Wait for the answer instead of failing.** A tool call from a waiting session now fails at once, so Claude has to ask you to say when you've allowed it. Instead, the add-on could hold that first call until you press Allow or Deny, up to a time limit (perhaps a minute), and then carry on or refuse. Claude would learn of your answer as soon as you give it. To check: how long Claude Code lets a tool call run, and that a second call from the same session while one is held gets a clear answer.
 
 - Ask-per-site approval on first visit, like Anthropic's Chrome extension, instead of a fixed list.
 - A "Claude container" mode where Claude's tabs use a separate cookie jar, so it is only logged in where you sign it in. I have not checked that Firefox supports everything this needs.
