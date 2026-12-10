@@ -266,7 +266,27 @@ Found while reading a Reddit thread of about 90 comments with `get_page_text`. I
 - **Rows of link-only controls.** Every comment ends with `permalinkembedsaveparentreportreply`, roughly 10–15% of the text. Drop runs of short links that hold no other text, or fold them into one marker.
 - **Re-reading after expanding.** Opening three collapsed threads meant reading the whole page again for about 3k characters of new text. Let `get_page_text` take a `ref` and return only that element's text.
 
-**Done when:** the same thread reads with its nesting visible and fewer tokens, with an end-to-end fixture that has nested replies and action rows, and the `ref` option tested.
+- **Repeated text.** Amazon writes each price for screen readers and again in split pieces, so `$16.24 / $16 / . / 24` appears three or four times per item. Drop text that repeats right after itself.
+- **No `<main>`, so the whole page is read.** Amazon's results page has no main element, so `get_page_text` returned the whole `<body>`: filter sidebar, footer links and internal "Test: …" lines, about a third of 33k characters. When there is no main element, skip `nav`, `aside`, `footer` and their ARIA roles, and drop hidden test markers.
+- **Long links in `find`.** Each Amazon result carries a link of about 250 characters, mostly tracking parameters, so twenty results cost about 2k tokens. Strip query strings and fragments from the links `find` shows.
+- **Loose `find` matching.** Words are scored one by one, so "Purchased before bought" matched twenty "Arrives before Christmas" labels. Rank exact phrase matches first.
+- **`scroll` ignores `scale`.** It always returns a full-size screenshot (`tools/computer.js` passes 1), about 1,450 tokens instead of 520 at 0.6.
+
+Measured on Amazon: searching, choosing among 52 listings, and changing the cart took about 20k tokens of tool output. These fixes should cut that by about a third.
+
+**Done when:** the Reddit thread reads with its nesting visible and fewer tokens; fixtures cover nested replies, action rows, repeated price text, a page without a main element, and long links; the `ref` option and `scroll` scale are tested; and the Amazon run is measured again.
+
+## Phase 5c: handing human checks to the user (small)
+
+Amazon showed an "I am human" checkpoint before the cart. Claude doesn't tick these boxes or solve CAPTCHAs, even with the user's permission, since the site is asking for proof that a person is there. An approval prompt wouldn't change that; the click would still be Claude's. Today the user learns of the check only when Claude stops and asks, and has to say "done" afterwards.
+
+- Recognize common checks when a page loads: Amazon's checkpoint page, reCAPTCHA, hCaptcha and Cloudflare Turnstile frames, and challenge pages by title.
+- Bring the session window to the front and show a banner in the tab saying the page needs the user.
+- Pause Claude's actions on that tab, other than reading it, and say plainly in each result that a human check is waiting.
+- When the check is gone, let Claude carry on without the user having to say so.
+
+**Done when:** a fixture page that imitates a check (no real CAPTCHA) is recognized, refuses clicks and typing with the handoff message, and releases them once the check element disappears; the banner and focus are seen in Nightly.
+
 
 ## Phase 6: daily use and upkeep (small)
 
