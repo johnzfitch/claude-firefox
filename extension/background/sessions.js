@@ -4,6 +4,9 @@ const COLORS = ["orange", "blue", "green", "purple", "cyan", "pink", "yellow", "
 const KEY = "claudeSession";
 // Kept on a tab that appeared in a session's window without Claude opening it, so the mark outlives an add-on reload.
 const OUTSIDE_KEY = "claudeOutside";
+// Kept on each tab of a session's own windows, naming the session. Firefox restores a tab's values when it reopens a
+// closed tab, so a reopened tab of Claude's goes back to Claude; a new tab has none.
+const OWNED_KEY = "claudeTab";
 const STATUS_SUFFIX = { new: "", busy: " · working", idle: "" };
 export const tagOf = (sessionId) => `Claude · ${sessionId.slice(0, 4)}`;
 export const NO_SESSION_MESSAGE = "This session has no window yet. Call tabs_context with createIfEmpty: true first.";
@@ -51,13 +54,24 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
     return recorded;
   }
 
-  // Whether the window is a session's own, loaded or not: a loaded session's, or one carrying a session's stored value.
-  // A grouped session keeps its value on the user's window under a key of its own, so that window doesn't count.
-  async function isSessionWindowStored(windowId) {
-    if (sessionOfWindow(windowId)) return true;
+  // The session whose own window this is, loaded or not: a loaded session's, or the one named by the window's stored
+  // value. A grouped session keeps its value on the user's window under a key of its own, so that window doesn't count.
+  async function storedSessionOf(windowId) {
+    const rec = sessionOfWindow(windowId);
+    if (rec) return rec.id;
     const value = await api.sessions.getWindowValue(windowId, KEY).catch(() => undefined);
-    return typeof value?.sessionId === "string";
+    return typeof value?.sessionId === "string" ? value.sessionId : null;
   }
+
+  const isSessionWindowStored = async (windowId) => (await storedSessionOf(windowId)) != null;
+
+  // Notes on a tab in one of the session's own windows that it is the session's. A grouped session's tabs in the user's
+  // window aren't noted.
+  function stamp(rec, tabIds) {
+    if (!api.sessions.setTabValue) return;
+    for (const tabId of tabIds) api.sessions.setTabValue(tabId, OWNED_KEY, rec.id).catch(() => {});
+  }
+  const ownWindow = (rec, windowId) => rec.windows.has(windowId) && !(rec.grouped && windowId === rec.main);
 
   function mark(tabId) {
     outside.add(tabId);
@@ -139,10 +153,11 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
   async function recover(sessionId) {
     const rec = await scan(sessionId);
     if (!rec) return null;
-    // Marks made before an add-on reload.
+    // Marks made before an add-on reload. The session's other tabs are noted as its own, which tabs from before 1.3.0 weren't.
     for (const windowId of rec.windows) {
       for (const tab of await api.tabs.query({ windowId }).catch(() => [])) {
         if (await api.sessions.getTabValue?.(tab.id, OUTSIDE_KEY)?.catch(() => undefined)) outside.add(tab.id);
+        else if (ownWindow(rec, windowId)) stamp(rec, [tab.id]);
       }
     }
     if (records.has(sessionId)) return records.get(sessionId);
@@ -199,6 +214,7 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
       throw new Error(NEEDS_GROUPS_MESSAGE);
     }
     register(rec);
+    if (!rec.grouped) stamp(rec, tabIds);
     await persist(rec, rec.main).catch(() => {});
     await applyLabel(rec);
     onLoaded(sessionId);
@@ -234,6 +250,7 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
         await api.tabs.remove(tab.id).catch(() => {});
         throw new Error("The new tab could not join this session's tab group.");
       }
+      if (!rec.grouped) stamp(rec, [tab.id]);
       return tab;
     },
 
@@ -260,11 +277,13 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
       const rec = opener && recordOfTab(opener);
       if (!rec) return;
       if (rec.windows.has(tab.windowId)) {
+        if (ownWindow(rec, tab.windowId)) stamp(rec, [tab.id]);
         if (tab.windowId === rec.main) await joinGroup(rec, [tab.id]);
         return;
       }
       if ((await api.tabs.query({ windowId: tab.windowId })).length !== 1) return;
       rec.windows.add(tab.windowId);
+      stamp(rec, [tab.id]);
       onWindowsChanged();
       await persist(rec, tab.windowId).catch(() => {});
     },
@@ -274,6 +293,9 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
     // that Firefox put in the window used last, or a tab the user opened there, is the user's. It is marked at once, before
     // anything is awaited, so that no check counts it as Claude's even for a moment, and unmarked if the add-on turns out to
     // have opened it. Resolves to true for a tab that stays marked, which the caller moves to the user's window.
+    //
+    // A closed tab that Firefox reopens has no opener either. It goes back to whoever had it: to Claude when its stored
+    // value names the session whose window it reopened in, and otherwise to the user.
     //
     // After an add-on reload, a session isn't loaded until its next call, and the window's stored value is the only sign
     // that it is Claude's. So every tab that may be such a stranger is marked in memory at once, and the mark is dropped
@@ -290,22 +312,34 @@ export function createSessions(api, { onLoaded = () => {}, grouped = false, titl
           return false;
         }
         if (!outside.has(tab.id)) return false;
-        if (await isSessionWindowStored(tab.windowId)) {
-          mark(tab.id);
-          return true;
+        const owner = await storedSessionOf(tab.windowId);
+        if (owner == null) {
+          outside.delete(tab.id);
+          return false;
         }
-        outside.delete(tab.id);
-        return false;
+        if (owner === (await api.sessions.getTabValue?.(tab.id, OWNED_KEY)?.catch(() => undefined))) {
+          unmark(tab.id);
+          return false;
+        }
+        mark(tab.id);
+        api.sessions.removeTabValue?.(tab.id, OWNED_KEY)?.catch(() => {});
+        return true;
       })();
     },
 
     // For tabs.onAttached. A marked tab stays marked in memory after it is moved out, since a check that read the tab a
     // moment before the move would otherwise see it in Claude's window and unmarked. The stored mark is only for a tab still
-    // in Claude's window, so it goes. Dragging the tab into a session's window hands it over, like any other tab.
+    // in Claude's window, so it goes. Dragging the tab into a session's window hands it over, like any other tab, and a
+    // tab of Claude's moved out of its windows is no longer noted as Claude's.
     attached(tabId, windowId) {
-      if (!outside.has(tabId)) return;
-      if (sessionOfWindow(windowId)) unmark(tabId);
-      else api.sessions.removeTabValue?.(tabId, OUTSIDE_KEY)?.catch(() => {});
+      const rec = sessionOfWindow(windowId);
+      if (rec) {
+        if (outside.has(tabId)) unmark(tabId);
+        stamp(rec, [tabId]);
+        return;
+      }
+      api.sessions.removeTabValue?.(tabId, OWNED_KEY)?.catch(() => {});
+      if (outside.has(tabId)) api.sessions.removeTabValue?.(tabId, OUTSIDE_KEY)?.catch(() => {});
     },
 
     removed(tabId) {

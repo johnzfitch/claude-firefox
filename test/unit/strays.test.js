@@ -31,6 +31,14 @@ function fakeBrowser({ lateEvents = false } = {}) {
     return tab;
   };
   // Firefox reports the tab as an event of its own, after the call that created it returned its promise.
+  // What Firefox does to reopen a closed tab: a new ID, the old tab's values, no opener, its window, reported at once.
+  const reopen = (closed, windowId = closed.windowId) => {
+    tabs.delete(closed.id);
+    const tab = addTab({ windowId, url: closed.url, title: closed.title });
+    for (const [key, value] of [...tabValues]) if (key.startsWith(`${closed.id}:`)) tabValues.set(`${tab.id}:${key.slice(`${closed.id}:`.length)}`, value);
+    hooks.created(copy(tab));
+    return tab;
+  };
   const report = (tab) => (lateEvents ? setImmediate(() => hooks.created(copy(tab))) : queueMicrotask(() => hooks.created(copy(tab))));
   const api = {
     windows: {
@@ -87,7 +95,7 @@ function fakeBrowser({ lateEvents = false } = {}) {
       remove: async (ids) => { for (const id of [].concat(ids)) tabs.delete(id); },
     },
   };
-  return { api, tabs, windows, tabValues, log, hooks, addTab, appear };
+  return { api, tabs, windows, tabValues, log, hooks, addTab, appear, reopen };
 }
 
 // Sessions and strays wired as main.js wires them.
@@ -95,10 +103,14 @@ function setup(browser) {
   const sessions = createSessions(browser.api);
   const strays = createStrays({ api: browser.api, sessions });
   const handled = [];
-  browser.hooks.created = (tab) => handled.push(strays.created(tab));
+  const adopted = [];
+  browser.hooks.created = (tab) => {
+    handled.push(strays.created(tab));
+    adopted.push(sessions.adoptOpened(tab));
+  };
   browser.hooks.attached = (tabId, windowId) => sessions.attached(tabId, windowId);
   strays.focused(1);
-  return { sessions, strays, handled, settled: async () => { await flush(); await Promise.all(handled); await flush(); } };
+  return { sessions, strays, handled, settled: async () => { await flush(); await Promise.all([...handled, ...adopted]); await flush(); } };
 }
 
 async function openSession(sessions) {
@@ -221,6 +233,69 @@ test("after an add-on reload, a tab that appears in a session's window before th
   const ctx = await sessions.context(ID);
   assert.deepEqual(ctx.availableTabs.map((t) => t.tabId), [session.tabId]);
   await assert.rejects(sessions.ownedTab(ID, stuck.id), /not in this session's window/);
+});
+
+test("a closed tab reopened in Claude's window goes back to whoever had it", async () => {
+  const browser = fakeBrowser();
+  const { sessions, settled } = setup(browser);
+  const session = await openSession(sessions);
+  // Claude's: the session's first tab, one from tabs_create, one a page opened, and one the user handed over by dragging.
+  const created = await sessions.createTab(ID);
+  const child = browser.appear({ windowId: session.windowId, openerTabId: session.tabId });
+  const handed = browser.appear({ windowId: 1 });
+  await settled();
+  browser.tabs.get(handed.id).windowId = session.windowId;
+  sessions.attached(handed.id, session.windowId);
+  // The user's: a link that couldn't be moved out.
+  browser.api.tabs.failMove = true;
+  const link = browser.appear({ windowId: session.windowId });
+  await settled();
+  browser.api.tabs.failMove = false;
+  const claudes = [session.tabId, created.id, child.id, handed.id].map((id) => browser.reopen(browser.tabs.get(id)));
+  const mine = browser.reopen(browser.tabs.get(link.id));
+  await settled();
+  for (const tab of claudes) {
+    assert.equal(sessions.isOutside(tab.id), false);
+    assert.equal((await sessions.ownedTab(ID, tab.id)).windowId, session.windowId);
+  }
+  assert.deepEqual(browser.log.filter(([kind]) => kind === "moved").map(([, id]) => id), [mine.id]);
+  assert.equal(browser.tabs.get(mine.id).windowId, 1);
+  // Claude is told the reopened tabs are back.
+  assert.deepEqual((await sessions.context(ID)).availableTabs.map((t) => t.tabId).sort(), claudes.map((t) => t.id).sort());
+});
+
+test("a reopened tab is Claude's only in its own session's window, and only while it was there when closed", async () => {
+  const browser = fakeBrowser();
+  const { sessions, settled } = setup(browser);
+  const session = await openSession(sessions);
+  const other = (await sessions.context("ffff0000-0000-4000-8000-000000000000", { createIfEmpty: true })).windowId;
+  const tab = await sessions.createTab(ID);
+  await settled();
+  // Reopened in another session's window: not that session's, so it goes to the user.
+  const elsewhere = browser.reopen(browser.tabs.get(tab.id), other);
+  await settled();
+  assert.equal(browser.tabs.get(elsewhere.id).windowId, 1);
+  // A tab of Claude's that the user drags out is theirs: reopened in Claude's window, it goes back to them.
+  const second = await sessions.createTab(ID);
+  browser.tabs.get(second.id).windowId = 1;
+  sessions.attached(second.id, 1);
+  await settled();
+  const back = browser.reopen(browser.tabs.get(second.id), session.windowId);
+  await settled();
+  assert.equal(browser.tabs.get(back.id).windowId, 1);
+});
+
+test("a tab of Claude's reopened after an add-on reload, before the session's next call, is still Claude's", async () => {
+  const browser = fakeBrowser();
+  const first = setup(browser);
+  const session = await openSession(first.sessions);
+  const tab = await first.sessions.createTab(ID);
+  await first.settled();
+  const { sessions, settled } = setup(browser);
+  const reopened = browser.reopen(browser.tabs.get(tab.id));
+  await settled();
+  assert.equal(browser.tabs.get(reopened.id).windowId, session.windowId);
+  await sessions.ownedTab(ID, reopened.id);
 });
 
 test("the tab goes to the window the user focused last, never a session's; with none, to a window of its own", async () => {

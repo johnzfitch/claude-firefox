@@ -420,6 +420,27 @@ describe("console and network", () => {
     }
   });
 
+  test("a closed tab of Claude's that the user reopens comes back to Claude", async () => {
+    const { windowId } = JSON.parse(textOf(await h.call("tabs_context", {})).split("\n")[0]);
+    const tabId = await openTab("/basic.html?reopen");
+    await h.call("tabs_close", { tabId });
+    const { context: addon } = await h.bidi.send("browsingContext.create", { type: "window" });
+    const ext = async (expression) => (await h.bidi.send("script.evaluate", { expression, target: { context: addon }, awaitPromise: true })).result.value;
+    try {
+      await h.bidi.send("browsingContext.navigate", { context: addon, url: h.bidi.addonPage(PANEL_PAGE), wait: "complete" });
+      // As Ctrl+Shift+T would: Firefox reopens the tab in its window, with a new ID and no opener.
+      const reopened = await ext(`browser.sessions.getRecentlyClosed().then((list) => list.find((c) => c.tab?.url.includes("basic.html?reopen"))).then((c) => browser.sessions.restore(c.tab.sessionId)).then((s) => s.tab.id)`);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      assert.equal(await ext(`browser.tabs.get(${reopened}).then((t) => t.windowId)`), windowId);
+      const listed = textOf(await h.call("tabs_context", {}));
+      assert.match(listed.split("\n")[0], new RegExp(`"tabId":${reopened},"title":"[^"]*","url":"[^"]*basic\\.html\\?reopen"`));
+      assert.match(textOf(await h.call("get_page_text", { tabId: reopened })), /./);
+      await h.call("tabs_close", { tabId: reopened });
+    } finally {
+      await h.bidi.send("browsingContext.close", { context: addon }).catch(() => {});
+    }
+  });
+
   test("a tab moved into the session can go back to a data: page, which Claude then can't use", async () => {
     const { windowId } = JSON.parse(textOf(await h.call("tabs_context", {})).split("\n")[0]);
     const { context: outside } = await h.bidi.send("browsingContext.create", { type: "window" });

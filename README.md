@@ -28,7 +28,7 @@ Claude Code ──▶ claude-firefox mcp ──socket or pipe──▶ native ho
 
 - A session's first call opens a small window asking you to allow it. Until you press Allow, every call fails.
 - Each Claude Code session gets its own Firefox window, opened behind yours. It can only touch tabs in that window, plus popups opened from them. Zen works differently; see [Zen](#zen).
-- Tabs in Claude's window that Claude didn't open are moved to the window you used last and shown there. Firefox opens a link you click in another program in the window it used most recently, which can be Claude's; so does Ctrl+T, and reopening a closed tab, while you are in Claude's window. Claude never sees those tabs. To hand Claude a tab, drag it into Claude's window.
+- Tabs in Claude's window that Claude didn't open are moved to the window you used last and shown there. Firefox opens a link you click in another program in the window it used most recently, which can be Claude's; Ctrl+T in Claude's window opens one there too. Claude never sees those tabs. A closed tab you reopen goes back to whoever had it: Claude's to Claude, yours to you. To hand Claude a tab, drag it into Claude's window.
 - The window title, and the tab group when tab groups are on, name the session, for example `Claude · d42a`, and add `working` while Claude is acting or `stopped` after you press Stop.
 - A violet glow and a cursor show which tab Claude is working in.
 - On Windows the two halves of the bridge talk over a named pipe. Before using the pipe, the MCP server checks that the process at the other end holds a key that only your user account can read.
