@@ -46,6 +46,7 @@ const stops = createStops(api.storage.local);
 const presence = createPresence({ api, content, sessions, stops });
 const control = createControl({ sessions, stops, onChange: (sessionId) => presence.refreshSession(sessionId), onClosed: (tabs) => presence.refreshTabs(tabs) });
 const approval = createApproval({ api });
+approval.install();
 const siteSettings = createSiteSettings({ api, policy: sites });
 const owners = createOwners({ api, sessions });
 owners.install();

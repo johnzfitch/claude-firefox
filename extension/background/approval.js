@@ -83,8 +83,24 @@ export function createApproval({ api, waitMs = WAIT_MS }) {
     return url === pageUrl ? prompt : null;
   }
 
+  // Firefox lists a closed prompt window among those Ctrl+Shift+T reopens, where it could only say its request is over.
+  // Each time that list changes, prompt windows and tabs are taken off it.
+  async function forgetClosedPrompts() {
+    const isPrompt = (tab) => String(tab?.url ?? "").split("#")[0] === pageUrl;
+    for (const entry of await api.sessions.getRecentlyClosed()) {
+      if (entry.window?.tabs?.some(isPrompt)) await api.sessions.forgetClosedWindow(entry.window.sessionId).catch(() => {});
+      else if (isPrompt(entry.tab)) await api.sessions.forgetClosedTab(entry.tab.windowId, entry.tab.sessionId).catch(() => {});
+    }
+  }
+
   return {
     pageUrl,
+    forgetClosedPrompts,
+
+    install() {
+      api.sessions.onChanged.addListener(() => { forgetClosedPrompts().catch(() => {}); });
+      forgetClosedPrompts().catch(() => {});
+    },
 
     // Throws unless the session is allowed. Synchronous, so nothing can run between the check and the call.
     // A session the add-on hasn't seen is asked about, unless askNew is false, as after a wait: then it was forgotten meanwhile.

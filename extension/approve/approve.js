@@ -46,8 +46,13 @@
     document.getElementById("shortcut").textContent = shortcut ? shortcut.split("+").map((key) => KEY_NAMES[key] ?? key).join(" + ") : "(no shortcut is set)";
   }, () => {});
 
+  // A page with no request to show, such as a closed prompt window Firefox reopened, closes its own tab.
+  const leave = () => {
+    close("This request is no longer open.");
+    browser.tabs.getCurrent().then((tab) => tab && browser.tabs.remove(tab.id)).catch(() => {});
+  };
   browser.runtime.sendMessage({ type: "approval.query" }).then((request) => {
     if (request) document.getElementById("tag").textContent = request.tag;
-    else close("This request is no longer open.");
-  }, () => close("This request is no longer open."));
+    else leave();
+  }, leave);
 })();

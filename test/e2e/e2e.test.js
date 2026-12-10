@@ -833,6 +833,19 @@ describe("session approval", () => {
       await h.bidi.send("browsingContext.close", { context });
       assert.match(textOf(await held), /did not allow this session/);
       assert.match(textOf(await other.call("tabs_context", { createIfEmpty: true })), /did not allow this session/);
+      // Ctrl+Shift+T can't bring the closed prompt back: it isn't on Firefox's list of closed windows and tabs.
+      const { context: addon } = await h.bidi.send("browsingContext.create", { type: "window" });
+      try {
+        await h.bidi.send("browsingContext.navigate", { context: addon, url: h.bidi.addonPage(PANEL_PAGE), wait: "complete" });
+        const closedPrompts = async () => (await h.bidi.send("script.evaluate", {
+          expression: `browser.sessions.getRecentlyClosed().then((list) => list.filter((c) => [c.tab, ...(c.window?.tabs ?? [])].some((t) => t?.url?.includes(${JSON.stringify(APPROVAL_PAGE)}))).length)`,
+          target: { context: addon },
+          awaitPromise: true,
+        })).result.value;
+        await eventually(async () => assert.equal(await closedPrompts(), 0));
+      } finally {
+        await h.bidi.send("browsingContext.close", { context: addon }).catch(() => {});
+      }
     } finally {
       await other.close();
     }

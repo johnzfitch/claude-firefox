@@ -307,3 +307,28 @@ test("the add-on's pages can't be loaded or framed by web pages", () => {
   assert.match(page, /if \(window\.top !== window\) return;/);
   assert.match(page, /if \(!event\.isTrusted/);
 });
+
+test("closed prompt windows and tabs are taken off Firefox's reopen list, and nothing else is", async () => {
+  const { api } = fakeApi();
+  const forgotten = [];
+  let changed = null;
+  api.sessions = {
+    getRecentlyClosed: async () => [
+      { window: { sessionId: "w1", tabs: [{ url: PAGE }] } },
+      { tab: { sessionId: "t1", windowId: 7, url: `${PAGE}#x` } },
+      { window: { sessionId: "w2", tabs: [{ url: "https://example.com/" }] } },
+      { tab: { sessionId: "t2", windowId: 7, url: "https://example.com/" } },
+    ],
+    forgetClosedWindow: async (id) => { forgotten.push(["window", id]); },
+    forgetClosedTab: async (windowId, id) => { forgotten.push(["tab", windowId, id]); },
+    onChanged: { addListener: (fn) => { changed = fn; } },
+  };
+  const approval = createApproval({ api });
+  approval.install();
+  await settle();
+  assert.deepEqual(forgotten, [["window", "w1"], ["tab", 7, "t1"]]);
+  forgotten.length = 0;
+  changed();
+  await settle();
+  assert.deepEqual(forgotten, [["window", "w1"], ["tab", 7, "t1"]]);
+});
