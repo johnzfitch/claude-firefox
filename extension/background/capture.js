@@ -25,6 +25,7 @@ export function createCapture({ api, content }) {
 
   async function screenshot(tabId, { scale = 1 } = {}) {
     const vp = await content.call(tabId, 0, "input.viewport");
+    if (!(vp?.width > 0 && vp?.height > 0)) throw new Error("The page has no size yet, so there is nothing to capture: it may still be opening, or its window may be hidden. Wait a moment and call again.");
     const frame = targetSize(vp.width, vp.height);
     const s = clampScale(scale);
     const width = Math.max(1, Math.round(frame.width * s));

@@ -1405,12 +1405,21 @@ describe("human checks", () => {
     return [Math.round((x * w) / width), Math.round((y * w) / width)];
   }
 
+  // Opens a tab and brings its window to the front. In CI on Windows, a tab opened here after the site-list group had no
+  // size (innerWidth 0) and couldn't be captured, which fits a window left behind another.
+  async function openShown(path) {
+    const tabId = await openTab(path);
+    const context = await h.bidi.contextOf(path);
+    await h.bidi.send("browsingContext.activate", { context });
+    return tabId;
+  }
+
   before(async () => {
     await h.call("tabs_context", { createIfEmpty: true });
   });
 
   test("a whole-page check refuses every call but reading, waiting and leaving, with the handoff message", async () => {
-    const tabId = await openTab("/checks/whole");
+    const tabId = await openShown("/checks/whole");
     // Every tool the bridge offers is in one of these lists.
     const UNTABBED = ["tabs_context", "tabs_create", "browser_batch"];
     const allowed = {
@@ -1452,7 +1461,7 @@ describe("human checks", () => {
   });
 
   test("wait returns as soon as a whole-page check is gone, and input works again", async () => {
-    const tabId = await openTab("/checks/whole?pass=2500");
+    const tabId = await openShown("/checks/whole?pass=2500");
     const started = Date.now();
     const waited = textOf(await h.call("computer", { tabId, action: "wait", duration: 15 }));
     assert.match(waited, /^The check \(Cloudflare\) is gone after \d+ s; the page can be used again\./);
@@ -1463,7 +1472,7 @@ describe("human checks", () => {
   });
 
   test("with a check inside a page, the form still works, the check refuses input by ref, by point and by focus, and each result says it is there", async () => {
-    const tabId = await openTab("/checks.html");
+    const tabId = await openShown("/checks.html");
     const page = textOf(await h.call("read_page", { tabId, filter: "interactive" }));
     assert.ok(page.endsWith(NOTE(tabId, "reCAPTCHA")) || page.includes(`\n${NOTE(tabId, "reCAPTCHA")}`), page);
     // The rest of the page is Claude's.
@@ -1510,7 +1519,7 @@ describe("human checks", () => {
 
   test("the reCAPTCHA badge and a challenge frame kept hidden change nothing", async () => {
     for (const kind of ["badge", "hidden"]) {
-      const tabId = await openTab(`/checks.html?kind=${kind}`);
+      const tabId = await openShown(`/checks.html?kind=${kind}`);
       const page = textOf(await h.call("read_page", { tabId }));
       assert.doesNotMatch(page, /human check/, kind);
       if (kind === "badge") {
@@ -1522,19 +1531,19 @@ describe("human checks", () => {
   });
 
   test("Turnstile in a closed shadow root is found and refused by point, and once it has answered it no longer counts", async () => {
-    const tabId = await openTab("/checks.html?kind=shadow");
+    const tabId = await openShown("/checks.html?kind=shadow");
     assert.match(textOf(await h.call("read_page", { tabId, filter: "interactive" })), new RegExp(NOTE(tabId, "Cloudflare Turnstile").replace(/[()]/g, "\\$&")));
     const result = await h.call("computer", { tabId, action: "left_click", coordinate: await pointAt(tabId, "checks.html?kind=shadow", "#slot > div", [150, 32]) });
     assert.equal(result.isError, true, textOf(result));
     assert.match(textOf(result), INSIDE("Cloudflare Turnstile"));
     await h.call("tabs_close", { tabId });
-    const answered = await openTab("/checks.html?kind=answered");
+    const answered = await openShown("/checks.html?kind=answered");
     await eventually(async () => assert.doesNotMatch(textOf(await h.call("read_page", { tabId: answered, filter: "interactive" })), /human check/));
     await h.call("tabs_close", { tabId: answered });
   });
 
   test("after the check has stayed a moment, the pill tells the user the page needs them, and says so no longer once it is gone", async () => {
-    const tabId = await openTab("/checks.html?remove=6000");
+    const tabId = await openShown("/checks.html?remove=6000");
     const context = await h.bidi.contextOf("checks.html?remove=6000");
     const pill = async () => {
       const box = await h.bidi.locate(context, "div:has(> button)", await h.bidi.shadowRootOf(context, "claude-firefox-indicator"));
@@ -1548,7 +1557,7 @@ describe("human checks", () => {
   });
 
   test("wait returns as soon as a check inside a page is gone", async () => {
-    const tabId = await openTab("/checks.html?remove=2500");
+    const tabId = await openShown("/checks.html?remove=2500");
     const waited = textOf(await h.call("computer", { tabId, action: "wait", duration: 15 }));
     assert.match(waited, /^The check \(reCAPTCHA\) is gone after \d+ s; the page can be used again\./);
     assert.doesNotMatch(textOf(await h.call("read_page", { tabId })), /human check/);

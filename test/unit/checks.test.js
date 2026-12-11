@@ -62,44 +62,34 @@ const TAB = { id: 4, windowId: 9, url: PAGE };
 const cloudflare = (tabId, value = "challenge", url = PAGE) => ({ tabId, type: "main_frame", url, responseHeaders: [{ name: "Cf-Mitigated", value }] });
 const commit = (frameId = 0, url = PAGE) => ({ tabId: 4, frameId, url });
 
-test("Cloudflare's header marks the page it came with, at commit, and the next page clears it", async () => {
+test("Cloudflare's header marks the page it came with while the tab shows that address, whatever order the events come in", async () => {
   const { checks } = setup();
+  const before = { ...TAB, url: "https://site.test/" };
   checks.onHeadersReceived(cloudflare(4));
-  // Before the commit, the page shown is still the one before.
-  assert.equal((await checks.find(TAB)).whole, null);
-  checks.onCommitted(commit());
+  // Before the commit, the tab still shows the page before.
+  assert.equal((await checks.find(before)).whole, null);
   assert.equal((await checks.find(TAB)).whole, "Cloudflare");
-  // A frame's commit and a late about:blank in the top frame change nothing; the mark doesn't follow the tab elsewhere.
+  // Commits, a frame's or a late about:blank, change nothing, before or after the headers.
+  checks.onCommitted(commit());
   checks.onCommitted(commit(3, "https://challenges.cloudflare.com/x"));
   checks.onCommitted(commit(0, "about:blank"));
   assert.equal((await checks.find(TAB)).whole, "Cloudflare");
   assert.equal((await checks.find({ ...TAB, url: `${PAGE}#top` })).whole, "Cloudflare");
-  assert.equal((await checks.find({ ...TAB, url: "https://site.test/" })).whole, null);
   // The page changing its own address keeps the mark.
   checks.onSameDocument({ tabId: 4, frameId: 0, url: `${PAGE}?__cf_chl_rt_tk=x` });
   assert.equal((await checks.find({ ...TAB, url: `${PAGE}?__cf_chl_rt_tk=x` })).whole, "Cloudflare");
   checks.onSameDocument({ tabId: 4, frameId: 0, url: PAGE });
-  // The next top-level response without the header clears it, at its commit.
+  // Another page from the cache (no response seen) isn't marked.
+  assert.equal((await checks.find(before)).whole, null);
+  // The next top-level response without the header clears it.
   checks.onHeadersReceived({ tabId: 4, type: "main_frame", url: PAGE, responseHeaders: [{ name: "Server", value: "cloudflare" }] });
-  assert.equal((await checks.find(TAB)).whole, "Cloudflare");
-  checks.onCommitted(commit());
   assert.equal((await checks.find(TAB)).whole, null);
-  // A page with no response seen (back from the cache) has no mark, nor one whose response was for another address.
-  checks.onHeadersReceived(cloudflare(4));
-  checks.onCommitted(commit());
-  checks.onCommitted(commit());
-  assert.equal((await checks.find(TAB)).whole, null);
-  checks.onHeadersReceived(cloudflare(4, "challenge", "https://site.test/other"));
-  checks.onCommitted(commit());
-  assert.equal((await checks.find(TAB)).whole, null);
-  // Other values, other tabs and frames' responses don't count.
+  // Other values, other tabs and frames' responses don't count; a closed tab is forgotten.
   checks.onHeadersReceived(cloudflare(4, "block"));
-  checks.onCommitted(commit());
   checks.onHeadersReceived(cloudflare(-1));
   checks.onHeadersReceived({ ...cloudflare(4), type: "sub_frame" });
   assert.equal((await checks.find(TAB)).whole, null);
   checks.onHeadersReceived(cloudflare(4));
-  checks.onCommitted(commit());
   checks.onRemoved(4);
   assert.equal((await checks.find(TAB)).whole, null);
 });

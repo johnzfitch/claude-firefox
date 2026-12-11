@@ -59,9 +59,10 @@ export const inPageNote = (tabId, names) => `Tab ${tabId} has a human check (${n
 const sameDocument = (a, b) => String(a ?? "").split("#")[0] === String(b ?? "").split("#")[0];
 
 export function createChecks({ api, content, now = () => Date.now() }) {
-  // Whole-page marks: the header is seen before the navigation commits, so it is staged and taken on commit.
-  const staged = new Map();
-  const marked = new Map();
+  // Each tab's latest top-level response: its address, and whether it was a whole-page check. It marks the page only
+  // while the tab shows that address. Commits aren't used for this: Firefox delivers them and the response's headers
+  // through different channels, and in CI on Linux the commit sometimes arrived first.
+  const latest = new Map();
   // When a check was first found on the tab's current page, and whether the user has been asked about it.
   const seen = new Map();
   const asked = new Set();
@@ -75,33 +76,26 @@ export function createChecks({ api, content, now = () => Date.now() }) {
   function onHeadersReceived({ tabId, type, url, responseHeaders }) {
     if (tabId < 0 || type !== "main_frame") return;
     const header = (responseHeaders ?? []).find((h) => h.name.toLowerCase() === WHOLE_PAGE.header);
-    staged.set(tabId, { url, challenge: Boolean(header) && String(header.value ?? "").trim().toLowerCase() === WHOLE_PAGE.value });
+    latest.set(tabId, { url, challenge: Boolean(header) && String(header.value ?? "").trim().toLowerCase() === WHOLE_PAGE.value });
   }
 
-  // A new document in the top frame: the staged answer belongs to it. One loaded without a response seen here (from the
-  // cache on back, or in a tab that just joined) has no mark.
-  // Firefox also reports a commit of about:blank in a new tab's top frame, sometimes after the page it went on to load:
-  // that one changes nothing.
+  // A new document in the top frame starts with the plain pill, and the user hasn't been asked about it. Firefox also
+  // reports a commit of about:blank in a new tab's top frame, sometimes after the page it went on to load: that one
+  // changes nothing.
   function onCommitted({ tabId, frameId, url }) {
     if (frameId !== 0 || url === "about:blank") return;
-    const answer = staged.get(tabId);
-    if (answer?.challenge && sameDocument(answer.url, url)) marked.set(tabId, { name: WHOLE_PAGE.name, url });
-    else marked.delete(tabId);
-    staged.delete(tabId);
-    // The new page starts with the plain pill.
     pills.delete(tabId);
     forgetPage(tabId);
   }
 
   // The same document changing its address (history.replaceState, a #fragment) keeps its mark.
   function onSameDocument({ tabId, frameId, url }) {
-    if (frameId !== 0 || !marked.has(tabId)) return;
-    marked.set(tabId, { ...marked.get(tabId), url });
+    if (frameId !== 0 || !latest.has(tabId)) return;
+    latest.set(tabId, { ...latest.get(tabId), url });
   }
 
   function onRemoved(tabId) {
-    staged.delete(tabId);
-    marked.delete(tabId);
+    latest.delete(tabId);
     pills.delete(tabId);
     forgetPage(tabId);
   }
@@ -139,9 +133,11 @@ export function createChecks({ api, content, now = () => Date.now() }) {
 
   // What the tab holds now: a whole-page check's name, and the frames of checks inside the page.
   async function find(tab) {
-    // The mark holds only while the tab still shows the address it came with.
-    const mark = marked.get(tab.id);
-    const whole = mark && sameDocument(mark.url, tab.url) ? mark.name : null;
+    // The mark holds only while the tab shows the address the response came with: before the new page commits, the tab
+    // still shows the one before, and a page shown from the cache without a response keeps the latest one's mark only
+    // at that page's own address.
+    const response = latest.get(tab.id);
+    const whole = response?.challenge && sameDocument(response.url, tab.url) ? WHOLE_PAGE.name : null;
     const { blocked, names } = whole ? { blocked: new Map(), names: [] } : await framesOf(tab);
     const any = Boolean(whole || names.length);
     if (any && !seen.has(tab.id)) seen.set(tab.id, now());
