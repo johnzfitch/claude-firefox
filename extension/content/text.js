@@ -45,7 +45,8 @@
       pending = 0;
       space = false;
       started = true;
-      out += (lineStart ? indent : "") + (level ? item.replace(/\n/g, `\n${indent}`) : item);
+      // Only lines with text are indented, so that blank lines stay blank and still collapse.
+      out += (lineStart ? indent : "") + (level ? item.replace(/\n(?=[^\n]*\S)/g, `\n${indent}`) : item);
     }
     return out;
   }
@@ -79,8 +80,9 @@
     if (el.getAttribute("aria-hidden") !== "true") return false;
     const text = squeeze(el.textContent);
     if (!text) return false;
+    // The sibling has to be drawn (an off-screen box counts), or both copies would be lost.
     for (const sibling of el.parentElement?.children ?? []) {
-      if (sibling !== el && sibling.getAttribute("aria-hidden") !== "true" && squeeze(sibling.textContent) === text) return true;
+      if (sibling !== el && sibling.getAttribute("aria-hidden") !== "true" && squeeze(sibling.textContent) === text && sibling.checkVisibility({ checkVisibilityCSS: true })) return true;
     }
     // An element with no box (display: contents) has an empty rect at 0,0, which is not off the page.
     if (!el.getClientRects().length) return false;

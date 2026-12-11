@@ -32,6 +32,8 @@ test("the walk reads block by block: paragraphs in a div come apart even where i
 test("text with a level is indented two spaces a line, from wherever its lines start", () => {
   const { assemble, normalize } = text();
   assert.equal(normalize(assemble([{ text: "top", level: 0 }, 1, { text: "reply\nsecond line", level: 2 }, 2, { text: "back", level: 0 }])), "top\n    reply\n    second line\n\nback");
+  // Blank lines inside indented text stay blank, and runs of them still collapse.
+  assert.equal(normalize(assemble([{ text: "a\n\n\n\nb", level: 2 }])), "    a\n\n    b");
   // Text that continues a line keeps it unindented.
   assert.equal(normalize(assemble([{ text: "a", level: 1 }, " ", { text: "b", level: 1 }])), "  a b");
 });
@@ -66,8 +68,10 @@ test("a row of three or more short links with nothing between them is folded; ot
 
 test("aria-hidden text is skipped when a sibling says the same, and kept otherwise", () => {
   const page = read(`<main><div class="price"><span>$16.24</span><span aria-hidden="true"><span>$16</span><span>.</span><span>24</span></span></div>
-    <div><span aria-hidden="true">Only here</span></div><div style="display:contents" aria-hidden="true">No box</div></main>`);
-  assert.equal(page.text, "$16.24\nOnly here\nNo box");
+    <div><span aria-hidden="true">Only here</span></div><div style="display:contents" aria-hidden="true">No box</div>
+    <div><p>Then</p><span style="display:none">Kept</span><span aria-hidden="true">Kept</span></div></main>`);
+  // A copy whose sibling isn't drawn is the only one shown, so it stays. (The <p> makes the walk visit each span.)
+  assert.equal(page.text, "$16.24\nOnly here\nNo box\n\nThen\n\nKept");
 });
 
 test("with no main element, navigation, sidebars and footers are left out and named with refs", () => {
