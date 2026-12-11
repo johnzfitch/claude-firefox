@@ -503,6 +503,8 @@ How it gets built (written 2026-12-10, from the code):
 
 Measured on Amazon on 2026-12-09: searching, choosing among 52 listings and changing the cart took about 20k tokens of tool output. The plan guessed these fixes would cut that by about a third. The whole task was not run again; what was measured is each item by itself, in the three "built" notes above. On the live Amazon search page `get_page_text` returns 8% less text, and `find` on the fixture's 20 long links 38% less. On a 20-product Shopify feed the selection that cost about 19k tokens raw costs about 1,250.
 
+**Hand check of 1.3.0 passed (2026-12-11).** Installed bridge and add-on 1.3.0, in the user's Firefox. Eric Emanuel's 20-product feed (81,885 characters) came back as a 47-line outline. `json_paths` for each product's handle and its variants' title, availability and price came back as 20 lines, one product to a line, about 5,100 characters. Claude Code still listed `get_page_text` with its old arguments after `/mcp`, and the bridge took `json_paths` anyway.
+
 **Phase 5b closed (2026-12-10).** Each "Done when" line below is met and recorded in the notes above: step zero's check is a kept test; items 1 to 12 each have a fixture and a test with counts; the frames line and a frame's `ref_id` are tested end to end; the three JSON points are settled; the live Shopify feed through a selection costs about 1,250 tokens; Reddit and Amazon were read again live; both suites pass. Left open by decision: Amazon's unmarked sidebar stays (item 5), and repeats inside Amazon's results (a title whole and then cut) would need their own probe. Also open: the Windows CI race in the site-list test.
 
 **Done when:**
