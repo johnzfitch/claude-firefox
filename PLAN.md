@@ -577,7 +577,7 @@ The bridge doesn't change, so only the add-on needs reinstalling. The README's "
   - Ctrl+T in Claude's window moved the new tab to the user's window.
   - Ctrl+Shift+T in Claude's window brought back a closed tab of Claude's to Claude.
   - A closed tab of the user's didn't come back to Claude.
-- **Found during the check, fixed in 1.2.1:** Ctrl+Shift+T also reopens closed windows, and it reopened an approval window. The page could only say its request was over, with both buttons disabled, so nothing could be allowed through it. Now `approval.js` takes closed prompt windows and tabs off Firefox's recently-closed list whenever that list changes (`sessions.onChanged`). A prompt page that opens with no request waiting closes its own tab.
+- **Found during the check, fixed in 1.2.1:** Ctrl+Shift+T also reopens closed windows, and it reopened an approval window. The page could only say its request was over, with both buttons disabled, so nothing could be allowed through it. Now `approval.js` takes closed prompt windows and tabs off Firefox's recently-closed list whenever that list changes (`sessions.onChanged`). A prompt page that opens with no request waiting closes its own tab. Checked by hand in the daily Nightly on 2026-12-10: Ctrl+Shift+T no longer brings an approval window back.
 
 ## Open items after Phase 5 (checked 2026-12-09, updated 2026-12-10)
 
