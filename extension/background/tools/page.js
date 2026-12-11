@@ -37,7 +37,9 @@ export function pageTools({ api, content }) {
         const { nodes, truncated, viewport } = await collectTree(content, tab.id, { filter, depth: args.depth ?? 15, refId: args.ref_id ?? null });
         // Links are shortened unless the call focuses on an element, which is how a whole link is read.
         const text = renderTree(nodes, { maxChars: args.max_chars ?? 50_000, truncatedNodes: truncated, focused: !!args.ref_id, fullLinks: !!args.ref_id });
-        return `${text}\n\nViewport: ${viewport.width}x${viewport.height}`;
+        // A page that hasn't been laid out yet, as just after a window opens, has nothing on screen.
+        const unsized = viewport.width === 0 || viewport.height === 0 ? "\nThe page has no size yet, so nothing is on screen: it may still be opening. Wait a moment and call again." : "";
+        return `${text}\n\nViewport: ${viewport.width}x${viewport.height}${unsized}`;
       },
     },
     find: {

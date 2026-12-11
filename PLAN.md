@@ -416,6 +416,16 @@ How it gets built (written 2026-12-10, from the code):
 - **The unit tests' DOM** (`test/unit/helpers/dom.js`) now answers `checkVisibility` from jsdom's computed styles, also in frames.
 - **End to end.** The new test group sizes the session window first: the interactive filter lists only what is on screen, and in a filtered run the window could be 516x400 or report a 0x0 viewport just after a page loaded.
 
+**Step zero built (2026-12-10).** `get_page_text` now walks the page (`content/text.js`).
+- **How it reads.** An element is walked into when it holds block-level children and has no text of its own, no table parts and no shadow root. Anything else is read with its own `innerText`. Line breaks follow `innerText`: one around each block, two around a `<p>`, a `<br>` as a line break, and whitespace only between pieces of text on the same line. Only `display: none` is skipped by the walk itself.
+- **Why those limits.** A probe in Nightly (`.baseline/probe-walk.txt`) showed:
+  - `innerText` is already empty for elements inside a closed `<details>` or under `content-visibility: hidden`;
+  - a `display: contents` wrapper has no box, so `checkVisibility()` is false, yet its text is shown;
+  - loose text keeps `text-transform` only when read through its element.
+- **Checks.** An end-to-end test compares the walk with one `innerText` read of the same element on every fixture except `dialog.html` and `leave.html`. That includes `walk.html`, built to break it: no `<main>`, `<p>` in `<div>`, `<br>`, `<pre>`, a table, nested lists, a link wrapping blocks, inline-block, flex, float, `display: contents`, a hidden parent with a shown child, closed and open `<details>`, `content-visibility`, `<template>`, `<noscript>`, `<select>`, `<textarea>`, and loose text under `text-transform`. All match. A unit test shows the walk takes the page apart block by block.
+- **Cost.** On `find.html?big` (21,529 characters) it takes about 50 ms, against about 10 ms for one read.
+- **Also:** `read_page` now says when the page has no size yet (viewport 0x0), instead of only "(no elements matched)". Group 1's tests met this just after a page loaded.
+
 **JSON pages with Firefox's JSON viewer on**
 
 - **Done 2026-12-09** (`extension/background/jsontext.js`, commit `c7ddbd9`). The viewer is a page no add-on may run in ("Firefox does not allow extensions here"). In Claude's tabs only, a top-level JSON response's `Content-Type` (`application/json`, `text/json`, `+json`) becomes `text/plain` in a blocking `webRequest.onHeadersReceived` listener, scoped by `owners.sessionOf`. The viewer never starts there, and the user's own tabs keep it. It is the tab's own request, so cookies, containers and the site list are unchanged and nothing is fetched twice. Responses sent as downloads are left alone.

@@ -36,3 +36,19 @@ test("a frame-prefixed ref_id is read from that frame", async () => {
   await pageTools({ content }).read_page.run({ tab: { id: 1 }, args: { ref_id: "f7_ref_4" } });
   assert.deepEqual(content.calls[0], { frameId: 7, op: "tree.build", args: { filter: "all", depth: 15, refId: "f7_ref_4", framePrefix: "f7_" } });
 });
+
+test("a page with no size yet is said to be so, not shown as having nothing on it", async () => {
+  const content = { async call() { return { nodes: [], truncated: false, viewport: { width: 0, height: 0 } }; } };
+  const text = await pageTools({ content }).read_page.run({ tab: { id: 1 }, args: { filter: "interactive" } });
+  assert.match(text, /^\(no elements matched\)\n\nViewport: 0x0\nThe page has no size yet, so nothing is on screen: it may still be opening\. Wait a moment and call again\.$/);
+});
+
+test("a cross-origin frame whose frame element is hidden is told so", async () => {
+  const content = fakeContent({
+    0: [{ level: 0, role: "iframe", ref: "ref_1", frame: 7, hidden: true }, { level: 0, role: "iframe", ref: "ref_2", frame: 8 }],
+    7: [],
+    8: [],
+  });
+  await collectTree(content, 1, { filter: "all", depth: 15, refId: null });
+  assert.deepEqual(content.calls.slice(1).map((c) => [c.frameId, c.args.hiddenFrame]), [[7, true], [8, false]]);
+});

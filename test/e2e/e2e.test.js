@@ -907,6 +907,35 @@ describe("session approval", () => {
   });
 });
 
+describe("page text", () => {
+  // get_page_text walks the page and reads it block by block, so that later changes can decide element by element.
+  // On every fixture it must give what one innerText read of the same element gives. dialog.html and leave.html raise
+  // prompts, so they are left out.
+  const PAGES = fs.readdirSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "pages")).filter((name) => name.endsWith(".html") && !["dialog.html", "leave.html"].includes(name));
+  const SOURCE = `(() => {
+    const longest = [...document.querySelectorAll("main, [role=main], article")].reduce((best, el) => (!best || el.innerText.length > best.innerText.length ? el : best), null);
+    return (longest ?? document.body).innerText;
+  })()`;
+  const normalize = (text) => text.replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+
+  test("the walk gives the same text as one innerText read on every fixture", async () => {
+    assert.ok(PAGES.includes("walk.html") && PAGES.length >= 15, PAGES.join(", "));
+    const tabId = Number(/Created tab (\d+)/.exec(textOf(await h.call("tabs_create")))[1]);
+    for (const page of PAGES) {
+      const marker = `walkcheck-${page}`;
+      await h.call("navigate", { tabId, url: `${h.fixtures.a}/${page}?${marker}` });
+      // Some pages change their text as they run, so the two reads are repeated until they agree.
+      await eventually(async () => {
+        const result = textOf(await h.call("get_page_text", { tabId }));
+        const walked = result.startsWith("No text content found") ? "" : result.split("\n---\n")[1].replace(/\n\nTabs changed: .*$/s, "");
+        const read = normalize(await h.bidi.evaluate(await h.bidi.contextOf(marker), SOURCE));
+        assert.equal(walked, read.length < 10 ? "" : read, page);
+      });
+    }
+    await h.call("tabs_close", { tabId });
+  });
+});
+
 describe("finding things on busy pages", () => {
   // find.html is modelled on an Amazon results page, Google Flights' closed popups and a Shopify product page.
   // The interactive filter lists what is on screen, so the window gets a known size, and the page a moment to lay out.

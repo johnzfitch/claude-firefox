@@ -1,0 +1,38 @@
+<!doctype html><title>Walk page</title>
+<!-- Built to break a walk that reads text block by block instead of with one innerText read. There is no <main>. -->
+<style>
+  .row { display: flex; gap: 8px; }
+  .float { float: left; width: 80px; }
+  .upper { text-transform: uppercase; }
+  .ib { display: inline-block; }
+  .cv { content-visibility: hidden; }
+</style>
+<header><h1>Walk page</h1><p>Intro paragraph with <b>bold</b> and <a href="/basic.html">a link</a>.</p></header>
+<div>
+  <div><p>A paragraph in a div.</p><p>A second paragraph.</p></div>
+  <div>Line one<br>Line two<br><br>Line four</div>
+  <pre>  preformatted
+    text   kept</pre>
+  <table><tr><th>Size</th><th>Price</th></tr><tr><td>L</td><td>$16.24</td></tr></table>
+  <ul><li>First<ul><li>Nested one</li><li>Nested two</li></ul></li><li>Second</li></ul>
+  <a href="/basic.html"><div>A link</div><div>wrapping blocks</div></a>
+  <div><span class="ib">inline</span> <span class="ib">blocks</span> side by side</div>
+  <div class="row"><div>Flex one</div><div>Flex two</div><span>Flex span</span></div>
+  <div><div class="float">Floated</div><div>Beside the float</div></div>
+  <div style="display:contents"><p>Inside display contents</p></div>
+  <div style="visibility:hidden">Hidden parent <span style="visibility:visible">visible child</span></div>
+  <details><summary>Closed details</summary><div>Not shown</div></details>
+  <details open><summary>Open details</summary><div>Shown</div></details>
+  <div class="cv"><p>Content visibility hidden</p></div>
+  <div style="display:none"><p>Display none</p></div>
+  <template><p>Template text</p></template>
+  <noscript>Noscript text</noscript>
+  <select><option>One</option><option>Two</option></select>
+  <textarea>Area text</textarea>
+  <div class="upper">loose upper text <p>a block</p> more loose</div>
+  <div><span>Loose</span> between <div>blocks</div> and after</div>
+  <div>
+    <section><h2>Section</h2><div><div><div>Deep text</div></div></div></section>
+  </div>
+</div>
+<footer><nav><a href="/a">About</a> · <a href="/b">Help</a></nav></footer>
