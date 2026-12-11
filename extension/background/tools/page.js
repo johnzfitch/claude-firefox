@@ -17,7 +17,8 @@ async function expandFrames(content, tabId, nodes, options) {
     if (!node.frame) continue;
     let sub;
     try {
-      sub = await content.call(tabId, node.frame, "tree.build", { ...options, refId: null, framePrefix: prefixFor(node.frame) });
+      // A frame that isn't shown can't tell so from inside when it is cross-origin, so it is told.
+      sub = await content.call(tabId, node.frame, "tree.build", { ...options, refId: null, framePrefix: prefixFor(node.frame), hiddenFrame: Boolean(node.hidden) });
     } catch (err) {
       out.push({ level: node.level + 1, role: "note", name: `frame contents unavailable: ${err.message}` });
       continue;
@@ -34,7 +35,8 @@ export function pageTools({ api, content }) {
       async run({ tab, args }) {
         const filter = args.filter === "interactive" ? "interactive" : "all";
         const { nodes, truncated, viewport } = await collectTree(content, tab.id, { filter, depth: args.depth ?? 15, refId: args.ref_id ?? null });
-        const text = renderTree(nodes, { maxChars: args.max_chars ?? 50_000, truncatedNodes: truncated, focused: !!args.ref_id });
+        // Links are shortened unless the call focuses on an element, which is how a whole link is read.
+        const text = renderTree(nodes, { maxChars: args.max_chars ?? 50_000, truncatedNodes: truncated, focused: !!args.ref_id, fullLinks: !!args.ref_id });
         return `${text}\n\nViewport: ${viewport.width}x${viewport.height}`;
       },
     },

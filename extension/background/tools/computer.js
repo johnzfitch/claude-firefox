@@ -114,7 +114,7 @@ export function computerTool({ api, content, capture, sites, confirms, watch = w
         const target = pointerTarget(tab, args, action);
         await act(tab, target.frameId, "input.scroll", { ...target.args, dx: direction[0] * amount * 100, dy: direction[1] * amount * 100 }, action);
         await sleep(200);
-        return [{ type: "text", text: `Scrolled ${args.scroll_direction} by ${amount} ${target.label}` }, ...(await screenshotBlocks(tab, 1))];
+        return [{ type: "text", text: `Scrolled ${args.scroll_direction} by ${amount} ${target.label}` }, ...(await screenshotBlocks(tab, args.scale))];
       }
       case "scroll_to": {
         if (args.ref == null) throw new Error("scroll_to: ref is required");

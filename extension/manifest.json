@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Claude Code Bridge (hardened fork)",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Lets Claude Code drive this Firefox through a local MCP bridge. A hardened fork of llyfn/claude-in-firefox.",
   "homepage_url": "https://github.com/johnzfitch/claude-firefox",
   "icons": { "48": "icons/icon.svg", "96": "icons/icon.svg" },

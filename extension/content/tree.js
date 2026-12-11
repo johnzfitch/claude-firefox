@@ -115,10 +115,27 @@
     return INTERACTIVE_ROLES.has(role);
   }
 
-  function isVisible(el) {
+  // Whether the element is drawn: not inside display: none (as Google Flights hides its closed popups), not
+  // visibility: hidden, not fully transparent.
+  function isRendered(el) {
+    if (typeof el.checkVisibility === "function") return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
     const style = el.ownerDocument.defaultView.getComputedStyle(el);
     if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
     return el.getClientRects().length > 0;
+  }
+
+  // A form control that isn't drawn but has a label that is, as shops hide their size and color radios behind the
+  // labels people click. The label stands in for it: it is what is seen and what a click lands on.
+  function shownLabel(el) {
+    if (!["INPUT", "SELECT", "TEXTAREA"].includes(tagOf(el))) return null;
+    for (const label of el.labels ?? []) if (isRendered(label)) return label;
+    return null;
+  }
+
+  // The element as the user sees it: itself when drawn, its drawn label for a hidden control, or null when not shown.
+  function shownAs(el) {
+    if (isRendered(el)) return el;
+    return shownLabel(el);
   }
 
   function inViewport(el) {
@@ -145,10 +162,11 @@
     return el;
   }
 
-  function describe(el, role, name, level, prefix, interactive) {
+  function describe(el, role, name, level, prefix, interactive, hidden) {
     const node = { level, role, ref: refFor(el, prefix) };
     if (name) node.name = name;
     if (interactive) node.interactive = true;
+    if (hidden) node.hidden = true;
     if (el.checked === true || el.getAttribute("aria-checked") === "true") node.checked = true;
     const expanded = expandedState(el);
     if (expanded != null) node.expanded = expanded;
@@ -159,7 +177,8 @@
       let value = el.getAttribute(attr);
       // SVG links expose href as an SVGAnimatedString, so only string hrefs are resolved.
       if (attr === "href" && value && typeof el.href === "string") value = el.href;
-      if (value && !(attr === "placeholder" && value === name)) node[attr] = clean(value, 200);
+      // A link is kept whole up to 2000 characters; the background shortens it where a short form is enough.
+      if (value && !(attr === "placeholder" && value === name)) node[attr] = clean(value, attr === "href" ? 2000 : 200);
     }
     const value = fieldValue(el);
     if (value != null) node.value = value;
@@ -186,12 +205,13 @@
     }
   }
 
-  function build({ filter = "all", depth = 15, refId = null, framePrefix = "" } = {}) {
+  // hiddenFrame says that the frame this document is in isn't shown, which a cross-origin frame can't see for itself.
+  function build({ filter = "all", depth = 15, refId = null, framePrefix = "", hiddenFrame = false } = {}) {
     const root = refId ? resolve(refId) : document.body ?? document.documentElement;
     const nodes = [];
     let truncated = false;
 
-    const visit = (el, level) => {
+    const visit = (el, level, inHiddenFrame) => {
       if (nodes.length >= MAX_NODES) {
         truncated = true;
         return;
@@ -203,12 +223,16 @@
       const name = nameOf(el, role);
       const interactive = isInteractive(el, role);
       const isFrame = tag === "IFRAME" || tag === "FRAME";
+      // Nothing in a frame that isn't shown can be used, so the interactive filter skips it whole.
+      if (isFrame && filter === "interactive" && (inHiddenFrame || !isRendered(el))) return;
+      let shown;
       const include = isFrame || (refId != null && el === root) || (filter === "interactive"
-        ? interactive && el.getAttribute("aria-hidden") !== "true" && isVisible(el) && (refId != null || inViewport(el))
+        ? interactive && !inHiddenFrame && el.getAttribute("aria-hidden") !== "true" && (shown = shownAs(el)) != null && (refId != null || inViewport(shown))
         : interactive || LANDMARK_TAGS.has(tag) || el.hasAttribute("role") || name !== "" || (role !== "generic" && role !== "image"));
       let childLevel = level;
       if (include) {
-        nodes.push(describe(el, role, name, level, framePrefix, interactive));
+        if (shown === undefined) shown = inHiddenFrame ? null : shownAs(el);
+        nodes.push(describe(el, role, name, level, framePrefix, interactive, shown == null));
         childLevel = level + 1;
         if (tag === "SELECT") {
           if (!isSensitive(el)) for (const option of el.options) nodes.push(optionNode(option, childLevel));
@@ -217,17 +241,18 @@
       }
       if (isFrame) {
         const doc = frameDocument(el);
-        if (doc?.body) visit(doc.body, childLevel);
+        const frameHidden = inHiddenFrame || shownAs(el) == null;
+        if (doc?.body) visit(doc.body, childLevel, frameHidden);
         else {
           const frameId = browser.runtime.getFrameId(el);
           if (frameId > 0) nodes[nodes.length - 1].frame = frameId;
         }
         return;
       }
-      for (const child of childrenOf(el)) visit(child, childLevel);
+      for (const child of childrenOf(el)) visit(child, childLevel, inHiddenFrame);
     };
 
-    visit(root, 0);
+    visit(root, 0, hiddenFrame);
     for (const [ref, weak] of refs) {
       const el = weak.deref();
       if (!el || !el.isConnected) refs.delete(ref);
@@ -235,5 +260,5 @@
     return { nodes, truncated, viewport: { width: innerWidth, height: innerHeight } };
   }
 
-  cf.tree = { build, resolve, isSensitive };
+  cf.tree = { build, resolve, isSensitive, shownAs };
 })();

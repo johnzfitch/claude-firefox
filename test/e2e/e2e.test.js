@@ -907,6 +907,71 @@ describe("session approval", () => {
   });
 });
 
+describe("finding things on busy pages", () => {
+  // find.html is modelled on an Amazon results page, Google Flights' closed popups and a Shopify product page.
+  // The interactive filter lists what is on screen, so the window gets a known size, and the page a moment to lay out.
+  before(async () => {
+    const tabId = await openTab("/find.html");
+    await h.call("resize_window", { tabId, width: 1280, height: 900 });
+    await eventually(async () => assert.doesNotMatch(textOf(await h.call("read_page", { tabId, filter: "interactive", max_chars: 100 })), /Viewport: 0x0/));
+    await h.call("tabs_close", { tabId });
+  });
+  test("find puts the shown Done button first and marks the hidden ones, which stay listed", async () => {
+    const tabId = await openTab("/find.html");
+    const text = textOf(await h.call("find", { tabId, query: "Done button" }));
+    const lines = text.split("\n").filter((line) => line.startsWith("- "));
+    assert.match(lines[0], /^- ref_\d+: button "Done"$/);
+    assert.equal(lines.filter((line) => / \(hidden\)$/.test(line)).length, 3);
+    assert.equal(lines.length, 4);
+    // The first one is the one that works.
+    const ref = /^- (ref_\d+):/.exec(lines[0])[1];
+    const shown = textOf(await h.call("read_page", { tabId, filter: "interactive" }));
+    assert.match(shown, new RegExp(`button "Done" \\[${ref}\\]`));
+    assert.match(text, /Elements marked \(hidden\) aren't shown/);
+    await h.call("tabs_close", { tabId });
+  });
+
+  test("size and color radios hidden behind their labels are listed and clicked through the label", async () => {
+    const tabId = await openTab("/find.html");
+    const shown = textOf(await h.call("read_page", { tabId, filter: "interactive" }));
+    for (const name of ["Black", "White", "S", "M", "L", "XL"]) assert.match(shown, new RegExp(`radio "${name}" \\[ref_\\d+\\]`), name);
+    const hits = textOf(await h.call("find", { tabId, query: "L size" }));
+    const ref = /^- (ref_\d+): radio "L"/m.exec(hits)?.[1];
+    assert.ok(ref, hits);
+    assert.ok(hits.indexOf(`${ref}:`) < hits.indexOf('"Size guide"'), hits);
+    await h.call("computer", { tabId, action: "left_click", ref });
+    await eventually(async () => assert.match(textOf(await h.call("get_page_text", { tabId })), /Picked size L/));
+    const black = /radio "Black" \[(ref_\d+)\]/.exec(shown)[1];
+    await h.call("computer", { tabId, action: "left_click", ref: black });
+    await eventually(async () => assert.match(textOf(await h.call("get_page_text", { tabId })), /Picked color Black/));
+    await h.call("tabs_close", { tabId });
+  });
+
+  test("long links are shortened in find and read_page, and read whole through ref_id", async () => {
+    const tabId = await openTab("/find.html");
+    const hits = textOf(await h.call("find", { tabId, query: "organic cotton t-shirt pack 3" }));
+    const [, ref, href] = /^- (ref_\d+): link "Organic cotton crew neck T-shirt, pack 3" href="([^"]+)"$/m.exec(hits);
+    assert.equal(href, "https://www.amazon.example/Organic-Cotton-Crew-Neck-T-Shirt-Pack-3/dp/B0C0000003/ref=sr_1_3…");
+    assert.match(hits, /Links ending in … are shortened/);
+    assert.match(textOf(await h.call("read_page", { tabId })), /href="https:\/\/www\.amazon\.example\/[^"?]+…"/);
+    const whole = textOf(await h.call("read_page", { tabId, ref_id: ref }));
+    assert.match(whole, /href="https:\/\/www\.amazon\.example\/Organic-Cotton-Crew-Neck-T-Shirt-Pack-3\/dp\/B0C0000003\/ref=sr_1_3\?crid=[^"]+&sr=8-3"/);
+    await h.call("tabs_close", { tabId });
+  });
+
+  test("scroll returns its screenshot at the scale asked for", async () => {
+    const tabId = await openTab("/find.html");
+    const size = async (scale) => {
+      const result = await h.call("computer", { tabId, action: "scroll", coordinate: [200, 200], scroll_direction: "down", scroll_amount: 1, ...(scale ? { scale } : {}) });
+      return /Screenshot (\d+)x(\d+)/.exec(textOf(result)).slice(1).map(Number);
+    };
+    const [full] = await size();
+    const [small] = await size(0.5);
+    assert.ok(Math.abs(small - full / 2) <= 2, `${small} vs ${full}`);
+    await h.call("tabs_close", { tabId });
+  });
+});
+
 describe("toolbar panel", () => {
   // The panel's own page, opened in a window outside every session, where WebDriver BiDi can press its buttons. A new tab
   // would open in the window used last, which can be Claude's, and the add-on moves such a tab to the user's window.

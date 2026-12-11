@@ -398,6 +398,24 @@ How it gets built (written 2026-12-10, from the code):
 
 12. **`scroll` ignores `scale`.** It always returns a full-size screenshot (`tools/computer.js` passes 1), about 1,450 tokens against 520 at 0.6. Pass the argument through.
 
+**Group 1 built (version 1.2.2, 2026-12-10).** Fixture `test/e2e/pages/find.html`, modelled on the Amazon results page, Google Flights' popups and a Shopify product page. Measured with `.baseline/measure-5b.test.js`; the output is in `.baseline/measure-5b-before.txt` and `-after.txt`.
+
+| On the fixture | 1.2.1 | 1.2.2 |
+|---|---|---|
+| `find "organic cotton t-shirt link"` (20 long links), item 8 | 5,415 characters | 3,360 |
+| `find "L size"`, item 9 | 3,291 characters, the radio not first | 244, the "L" radio first |
+| `find "Done button"`, item 10 | the shown Done fourth of four, nothing marked | shown Done first, three marked (hidden) |
+| `read_page` interactive, item 11 | no color or size radio | all six listed |
+| `scroll` at `scale` 0.6, item 12 | 159,820 base64 characters (scale ignored) | 67,076 |
+| `find` on the page at the 10,000-element limit | 154 to 172 ms | 167 to 186 ms |
+
+- **Google Flights, checked 2026-12-10** (`.baseline/probe-flights.txt`): each closed popup's container has `display: none`, so its Done button has no layout box and `checkVisibility()` is false.
+- **One visibility rule** (`isRendered` in `content/tree.js`): `checkVisibility` with opacity and `visibility` checked. A hidden input, select or textarea with a drawn label counts as shown through the label, which is also where a click by ref lands. `read_page` "all" and `find` mark the rest "(hidden)"; the interactive filter leaves them out, and leaves out a hidden frame whole. A cross-origin frame is told when its frame element is hidden.
+- **Links.** The plan assumed `read_page` had the whole link, but the page side cut every link at 200 characters. Now the page side keeps up to 2,000. Both `find` and `read_page` cut a link over 100 characters to its origin and path, ending in …; `read_page` with a `ref_id` shows it whole.
+- **Ranking**, beyond the four groups: a query of role words alone gets a group of its own below the others; a query of short words alone ("On") or of no words ("+") is compared whole; a query word may match the start of a name word from three letters on, counting half ("comment" finds "Comments"); a match only on the placeholder, link, type or value comes after the name groups; hidden elements are ranked after shown ones, and only shown ones decide whether the some-words group is dropped.
+- **The unit tests' DOM** (`test/unit/helpers/dom.js`) now answers `checkVisibility` from jsdom's computed styles, also in frames.
+- **End to end.** The new test group sizes the session window first: the interactive filter lists only what is on screen, and in a filtered run the window could be 516x400 or report a 0x0 viewport just after a page loaded.
+
 **JSON pages with Firefox's JSON viewer on**
 
 - **Done 2026-12-09** (`extension/background/jsontext.js`, commit `c7ddbd9`). The viewer is a page no add-on may run in ("Firefox does not allow extensions here"). In Claude's tabs only, a top-level JSON response's `Content-Type` (`application/json`, `text/json`, `+json`) becomes `text/plain` in a blocking `webRequest.onHeadersReceived` listener, scoped by `owners.sessionOf`. The viewer never starts there, and the user's own tabs keep it. It is the tab's own request, so cookies, containers and the site list are unchanged and nothing is fetched twice. Responses sent as downloads are left alone.

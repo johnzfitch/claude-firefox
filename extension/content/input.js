@@ -367,7 +367,9 @@
 
   function locate({ x, y, ref }) {
     if (ref) {
-      const el = cf.tree.resolve(ref);
+      // A hidden control with a shown label is clicked through its label, as a person would.
+      const target = cf.tree.resolve(ref);
+      const el = cf.tree.shownAs(target) ?? target;
       el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       const rect = el.getBoundingClientRect();
       return { el, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };

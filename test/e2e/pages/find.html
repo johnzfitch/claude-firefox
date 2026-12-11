@@ -1,0 +1,60 @@
+<!doctype html><title>Find page</title>
+<!-- Modelled on pages read on 2026-12-09: an Amazon results page (long tracking links), Google Flights (Done buttons
+     inside closed popups, hidden with display: none on the popup) and a Shopify product page (size radios hidden behind
+     their labels). -->
+<style>
+  .popup { display: none; }
+  .swatch input.opacity { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .swatch input.gone { display: none; }
+  .swatch label { display: inline-block; border: 1px solid #333; padding: 4px 10px; margin: 2px; cursor: pointer; }
+</style>
+<header><input type="search" aria-label="Search" placeholder="Search the store"></header>
+<main>
+  <section id="dates">
+    <div class="popup" role="dialog"><button>Done</button></div>
+    <div class="popup" role="dialog"><p>Passengers</p><button>Done</button></div>
+    <div class="popup" role="dialog"><button>Done</button></div>
+    <div role="dialog" aria-label="Departure date"><p>February 2027</p><button id="done">Done</button></div>
+  </section>
+  <section id="product">
+    <h2>Box logo tee</h2>
+    <fieldset class="swatch"><legend>Color</legend>
+      <input class="opacity" type="radio" name="color" id="c-black" value="Black"><label for="c-black">Black</label>
+      <input class="opacity" type="radio" name="color" id="c-white" value="White"><label for="c-white">White</label>
+    </fieldset>
+    <fieldset class="swatch"><legend>Size</legend>
+      <input class="gone" type="radio" name="size" id="s-s" value="S"><label for="s-s">S</label>
+      <input class="gone" type="radio" name="size" id="s-m" value="M"><label for="s-m">M</label>
+      <input class="gone" type="radio" name="size" id="s-l" value="L"><label for="s-l">L</label>
+      <input class="gone" type="radio" name="size" id="s-xl" value="XL"><label for="s-xl">XL</label>
+    </fieldset>
+    <a href="/size-guide">Size guide</a>
+    <button id="add">Add to cart</button>
+    <p id="picked">Nothing picked</p>
+  </section>
+  <section id="results">
+    <h2>Results</h2>
+  </section>
+</main>
+<script>
+  const results = document.getElementById("results");
+  for (let i = 1; i <= 20; i++) {
+    const card = document.createElement("div");
+    const link = document.createElement("a");
+    link.href = `https://www.amazon.example/Organic-Cotton-Crew-Neck-T-Shirt-Pack-${i}/dp/B0C${String(i).padStart(7, "0")}/ref=sr_1_${i}?crid=2Q8M3XTZ5VQ1&dib=eyJ2IjoiMSJ9.k4Hq9Xb3TqLwZsdf8a7d6f5g4h3j2k1l0z9x8c7v6b5n4m3&dib_tag=se&keywords=cotton+t+shirt&qid=1765400000&sprefix=cotton+t+shir%2Caps%2C312&sr=8-${i}`;
+    link.textContent = `Organic cotton crew neck T-shirt, pack ${i}`;
+    const note = document.createElement("span");
+    note.textContent = " Arrives before Christmas";
+    card.append(link, note);
+    results.append(card);
+  }
+  // find.html?big adds enough elements to reach find's limit of 10000, for timing.
+  if (location.search === "?big") {
+    const list = document.createElement("ul");
+    list.innerHTML = '<li><a href="/item">Item</a> <span class="popup"><button>Hidden</button></span></li>'.repeat(4000);
+    results.append(list);
+  }
+  for (const input of document.querySelectorAll(".swatch input")) {
+    input.addEventListener("change", () => { document.getElementById("picked").textContent = `Picked ${input.name} ${input.value}`; });
+  }
+</script>

@@ -71,7 +71,7 @@ export const TOOLS = [
   },
   {
     name: "read_page",
-    description: 'Return an accessibility-tree outline of the page. Each element gets a stable ref (e.g. ref_12) usable with computer, form_input and file_upload. filter "interactive" lists only visible on-screen controls; the default "all" also includes off-screen and hidden content. Output is limited to max_chars (default 50000) and truncated at a line boundary with a note; narrow it with depth or ref_id. Password, one-time-code and payment field values are hidden. Lines show states such as (checked), (selected), (expanded), (collapsed), (pressed) and (disabled), and links show absolute URLs. Cross-origin iframe contents are included with refs like f7_ref_3.',
+    description: 'Return an accessibility-tree outline of the page. Each element gets a stable ref (e.g. ref_12) usable with computer, form_input and file_upload. filter "interactive" lists only visible on-screen controls, including a hidden radio or checkbox shown through its label; the default "all" also includes off-screen and hidden content, marked (hidden) when it is not shown. Output is limited to max_chars (default 50000) and truncated at a line boundary with a note; narrow it with depth or ref_id. Password, one-time-code and payment field values are hidden. Lines show states such as (checked), (selected), (expanded), (collapsed), (pressed), (disabled) and (hidden). Links show absolute URLs; one over 100 characters is cut to its origin and path and ends in …, unless ref_id is given. Cross-origin iframe contents are included with refs like f7_ref_3.',
     inputSchema: {
       type: "object",
       properties: {
@@ -86,7 +86,7 @@ export const TOOLS = [
   },
   {
     name: "find",
-    description: 'Find elements whose text, label, role or attributes match keywords in the query (keyword scoring, not semantic search). Returns up to 20 refs, best match first. Use words that appear on the page, e.g. "search box" or "add to cart button".',
+    description: 'Find elements whose text, label, role or attributes match keywords in the query (keyword scoring, not semantic search). Returns up to 20 refs, best match first: an element whose whole name is the query, then one whose name holds it as a phrase, then one with all its words, then (only when none has all of them) one with some. Words naming the role, such as "button", only break ties. Elements not shown on the page are marked (hidden) and listed last. Links over 100 characters are shortened. Use words that appear on the page, e.g. "search box" or "add to cart button".',
     inputSchema: { type: "object", properties: { query: { type: "string" }, tabId }, required: ["query", "tabId"] },
   },
   {
