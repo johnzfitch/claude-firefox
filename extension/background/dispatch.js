@@ -68,7 +68,9 @@ export function createDispatcher({ tools, sessions, activity, control, dialogs, 
           if (signal.aborted) return content;
           // A wait reports on the check itself.
           const waited = tool === "computer" && args.action === "wait";
-          const check = waited ? [] : checked.whole ? [`Tab ${tabId} shows a check that only the user can pass (${checked.whole}).`] : checked.names.length ? [inPageNote(tabId, checked.names)] : [];
+          // The call may have changed the page (a click that navigated), so the line says what is there now.
+          const after = waited || !checked.any ? checked : await checks.find(tab).catch(() => checked);
+          const check = waited ? [] : after.whole ? [`Tab ${tabId} shows a check that only the user can pass (${after.whole}).`] : after.names.length ? [inPageNote(tabId, after.names)] : [];
           return [...content, ...check.map((text) => ({ type: "text", text })), ...dialogs.take(tab.id, sessionId).map((text) => ({ type: "text", text }))];
         } finally {
           activity.end(tab.id);

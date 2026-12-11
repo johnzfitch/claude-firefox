@@ -1474,7 +1474,7 @@ describe("human checks", () => {
     // By ref: an element inside the check's frame.
     const tick = await refOf(tabId, "I'm not a robot");
     assert.match(tick, /^f\d+_ref_\d+$/);
-    for (const [tool, args] of [["computer", { action: "left_click", ref: tick }], ["computer", { action: "scroll_to", ref: tick }], ["form_input", { ref: tick, value: true }]]) {
+    for (const [tool, args] of [["computer", { action: "left_click", ref: tick }], ["computer", { action: "scroll_to", ref: tick }], ["form_input", { ref: tick, value: true }], ["file_upload", { ref: tick, paths: [SAMPLE] }]]) {
       const result = await h.call(tool, { tabId, ...args });
       assert.equal(result.isError, true, tool);
       assert.match(textOf(result), INSIDE("reCAPTCHA"));
@@ -1492,6 +1492,10 @@ describe("human checks", () => {
     const typed = await h.call("computer", { tabId, action: "type", text: "robot" });
     assert.equal(typed.isError, true, textOf(typed));
     assert.match(textOf(typed), INSIDE("reCAPTCHA"));
+    // The frame element's own ref, in the page: a click on it is the page's, and reaches nothing inside.
+    const element = /iframe[^\n]*\[(ref_\d+)\]/.exec(page)?.[1];
+    assert.ok(element, page);
+    assert.equal((await h.call("computer", { tabId, action: "left_click", ref: element })).isError, false);
     const frame = await h.bidi.contextOf("recaptcha/api2/anchor");
     assert.deepEqual(await h.bidi.evaluate(frame, "[document.getElementById('tick').checked, document.getElementById('word').value, document.getElementById('said').textContent]"), [false, "", ""]);
     // Reading the check is allowed.

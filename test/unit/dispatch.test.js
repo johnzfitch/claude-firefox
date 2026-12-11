@@ -378,3 +378,13 @@ test("with a check inside the page, form_input and file_upload are refused only 
   assert.match(sent[0].content[0].text, /^form_input: that is inside a human check \(reCAPTCHA\), which only the user can complete\. The rest of the page still works\./);
   assert.deepEqual(sent[2].content.map((c) => c.text), ["form_input ran (check passed in)", "Tab 12 has a human check (reCAPTCHA) that only the user can complete."]);
 });
+
+test("the line about a check says what is on the tab after the call, which may have left the check behind", async () => {
+  const found = [{ whole: null, blocked: new Map([[7, "reCAPTCHA"]]), names: ["reCAPTCHA"], any: true }, { whole: null, blocked: new Map(), names: [], any: false }];
+  const sent = [];
+  const checks = { find: async () => found.shift(), notice: async () => {} };
+  const sessions = { ownedTab: async (_s, tabId) => ({ id: tabId, url: "https://shop.test/" }), activate: async () => {}, tabChanges: async () => "" };
+  const dispatch = createDispatcher({ tools: { computer: ran("computer") }, sessions, activity: { start() {}, end() {} }, control: { run: (_id, fn) => fn(new AbortController().signal), close: async () => {} }, dialogs: { take: () => [] }, send: (m) => sent.push(m), ownOrigin: OWN, approval: ALLOW_ALL, sites: OPEN_SITES, checks });
+  await dispatch(call("computer", { tabId: 12, action: "left_click", ref: "ref_3" }));
+  assert.deepEqual(sent[0].content.map((c) => c.text), ["computer ran (check passed in)"]);
+});
