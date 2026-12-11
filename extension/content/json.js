@@ -195,7 +195,8 @@
       if (Array.isArray(child)) {
         if (child.length && sample === null) sample = { path: `${path}[]`, item: child[0] };
         if (isObject(child[0]) && level < LEVELS) list(child[0], `${path}[]`, level + 1);
-        else if (child.length && !isObject(child[0]) && !Array.isArray(child[0])) leaves.push(`${path}[]`);
+        // A list of plain values: as the document itself, "[]" would return all of it, so the example takes one item.
+        else if (child.length && !isObject(child[0]) && !Array.isArray(child[0])) leaves.push(path ? `${path}[]` : "[0]");
       } else if (isObject(child)) {
         if (level < LEVELS) list(child, path, level + 1);
       } else if (path) leaves.push(path);
@@ -243,9 +244,15 @@
     } catch {
       return null;
     }
-    if (paths) return { mode: "selection", size: text.length, ...select(value, paths) };
-    if (raw || text.length <= WHOLE) return { mode: "whole", size: text.length, text: text.trim() };
-    return { mode: "outline", size: text.length, text: outline(value, text.length) };
+    // Without exact numbers (a Firefox before 135), one of more than 15 digits is rounded when the document is parsed;
+    // the result then says so. The raw text is never affected.
+    const rounded = !exact && /\d{16}/.test(text);
+    if (paths) return { mode: "selection", size: text.length, rounded, ...select(value, paths) };
+    const whole = { mode: "whole", size: text.length, text: text.trim() };
+    if (raw || text.length <= WHOLE) return whole;
+    // A document with many keys and little in them can have an outline as long as itself; then it comes back whole.
+    const outlined = outline(value, text.length);
+    return outlined.length < whole.text.length ? { mode: "outline", size: text.length, rounded, text: outlined } : whole;
   }
 
   cf.json = { read, parse, parsePath, select, outline };

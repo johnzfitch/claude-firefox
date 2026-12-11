@@ -9,10 +9,10 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", "
 // A product feed modelled on a Shopify store's /products.json read on 2026-12-09: 20 products, each with a long HTML
 // description, tags, variants and images. One id is larger than a JavaScript number holds exactly.
 export const BIG_ID = "90071992547409931";
-function feed() {
+function feed(count = 20) {
   const sizes = ["S", "M", "L", "XL"];
   const products = [];
-  for (let i = 1; i <= 20; i++) {
+  for (let i = 1; i <= count; i++) {
     const id = 7000000000000 + i * 1111;
     products.push({
       id,
@@ -67,7 +67,8 @@ function handler(req, res) {
   }
   if (url.pathname === "/api/feed") {
     res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
-    res.end(FEED);
+    // ?products=N gives a longer feed, for timing a document near the size limit.
+    res.end(url.searchParams.has("products") ? feed(Number(url.searchParams.get("products"))) : FEED);
     return;
   }
   if (url.pathname === "/api/lines") {

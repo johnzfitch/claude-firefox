@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { loadContent } from "./helpers/dom.js";
 
 const json = () => loadContent("", ["json.js"]).__cf.json;
@@ -113,6 +114,9 @@ test("the outline is bounded and says what it can't name, whatever the document'
   assert.match(list, /^First item of the document, shortened: \{"a":1,"b":\{"c":"x"\}\}$/m);
   assert.deepEqual(exampleOf(list), ["[].a", "[].b.c"]);
   assert.deepEqual(exampleOf(outline(parse('{"a":{"b":1},"c":"x"}'), 1)), ["a.b", "c"]);
+  // A list of plain values: the example takes one item, not the whole list.
+  assert.deepEqual(exampleOf(outline(parse('["a","b","c"]'), 1)), ["[0]"]);
+  assert.deepEqual(exampleOf(outline(parse('{"tags":["a","b"]}'), 1)), ["tags[]"]);
   assert.doesNotMatch(outline(parse('"just a long string"'), 1), /for example/);
   // Keys that can't be written in a path.
   const odd = outline(parse('{"a.b":1,"c[0]":{"x":1},"":2,"fine":3}'), 1);
@@ -142,6 +146,10 @@ test("a short document comes back whole, a long one outlined, and max_chars or j
   const { read } = json();
   const doc = page("text/plain", FEED);
   assert.equal(read({}, doc).mode, "outline");
+  // A document just over the limit with many keys and little in them: its outline would be no shorter, so it comes whole.
+  const wide = JSON.stringify(Object.fromEntries(Array.from({ length: 28 }, (unused, i) => [`key_number_${i}`, { a: i, b: { c: "x".repeat(40) } }])));
+  assert.ok(wide.length > 2000 && wide.length < 2600, String(wide.length));
+  assert.deepEqual([read({}, page("text/plain", wide)).mode, read({}, page("text/plain", wide)).text], ["whole", wide]);
   // The raw text, spaces inside strings and all.
   const spaced = JSON.stringify({ text: "two  spaces", pad: "y".repeat(2100) });
   assert.equal(read({ raw: true }, page("text/plain", spaced)).text, spaced);
@@ -160,4 +168,20 @@ test("a document over the limit isn't parsed: its start comes back, to max_chars
   assert.deepEqual([got.mode, got.size, got.limit, got.text.length], ["large", huge.length, 5_000_000, 300]);
   assert.equal(read({ paths: ["[0]"], maxChars: 300 }, page("text/plain", huge)).mode, "large");
   assert.equal(read({}, page("text/plain", "x".repeat(5_000_001))), null);
+});
+
+test("a browser without exact numbers says a long number may be rounded, in the outline and in a selection", () => {
+  const w = loadContent("", []);
+  const { rawJSON } = w.JSON;
+  delete w.JSON.rawJSON;
+  try {
+    w.eval(fs.readFileSync(new URL("../../extension/content/json.js", import.meta.url), "utf8"));
+    const { read } = w.__cf.json;
+    const doc = page("text/plain", JSON.stringify({ items: [{ id: 1, note: "n".repeat(2100) }] }).replace('"id":1', '"id":90071992547409931'));
+    assert.equal(read({ paths: ["items[].id"] }, doc).rounded, true);
+    assert.equal(read({}, doc).rounded, true);
+    assert.equal(read({ paths: ["items[].id"] }, page("text/plain", '{"items":[{"id":123456789012345}]}')).rounded, false);
+  } finally {
+    w.JSON.rawJSON = rawJSON;
+  }
 });

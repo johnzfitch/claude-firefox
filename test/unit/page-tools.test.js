@@ -86,6 +86,8 @@ test("a JSON document's result says what it is: whole, outlined, or the parts ch
   assert.match(cut, /^Title: \nURL: [^\n]+\nSource: JSON document, 900 characters, the parts chosen by json_paths\n---\n\[\n\{"n":0\},/);
   assert.match(cut, /\n\[output truncated at \d+ of \d+ characters\. Pass a larger max_chars, or fewer or narrower json_paths\.\]\n\nNothing matched "a\.b", "c\[\]"\. An array needs \[\] or \[3\] after its key; get_page_text without json_paths outlines the keys\.$/);
   assert.match(formatPageText({ ...page, text: "", json: { mode: "selection", size: 900, unmatched: ["zzz"] } }, 50_000), /---\n\(nothing selected\)\n\nNothing matched "zzz"\./);
+  assert.match(formatPageText({ ...page, text: '{"id":1}', json: { mode: "selection", size: 900, unmatched: ["zzz"], rounded: true } }, 50_000),
+    /---\n\{"id":1\}\n\nNothing matched "zzz"\.[^\n]*\n\nThis Firefox rounds numbers of more than 15 digits when it reads JSON, so a long id here may be wrong in its last digits\. max_chars returns the raw text, where they are exact\.$/);
   assert.match(formatPageText({ ...page, text: "[1,2", json: { mode: "large", size: 6_000_000, limit: 5_000_000, unmatched: [] } }, 50_000),
     /---\n\[1,2\n\[The document is over 5,000,000 characters, too long to outline or to select from\. This is its first 4; a larger max_chars returns more\.\]$/);
 });

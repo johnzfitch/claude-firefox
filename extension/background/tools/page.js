@@ -46,16 +46,17 @@ function checkedPaths(args) {
 
 // A JSON document: whole, as an outline, or the parts json_paths chose. What didn't match is said after any cut.
 function formatJsonText(page, maxChars) {
-  const { mode, size, limit, unmatched } = page.json;
+  const { mode, size, limit, unmatched, rounded } = page.json;
+  const inexact = rounded ? "\n\nThis Firefox rounds numbers of more than 15 digits when it reads JSON, so a long id here may be wrong in its last digits. max_chars returns the raw text, where they are exact." : "";
   const head = (what) => `Title: ${page.title}\nURL: ${page.url}\nSource: JSON document, ${count(size)} character${size === 1 ? "" : "s"}${what}\n---\n`;
   if (mode === "large") {
     return `${head("")}${page.text}\n[The document is over ${count(limit)} characters, too long to outline or to select from. This is its first ${count(page.text.length)}; a larger max_chars returns more.]`;
   }
-  if (mode === "outline") return `${head(", outlined")}${page.text}`;
+  if (mode === "outline") return `${head(", outlined")}${page.text}${inexact}`;
   if (mode === "whole") return `${head("")}${truncateAtLine(page.text, maxChars, "Pass a larger max_chars, or json_paths to read parts of it.")}`;
   const missed = unmatched.length ? `\n\nNothing matched ${unmatched.map((path) => JSON.stringify(path)).join(", ")}. An array needs [] or [3] after its key; get_page_text without json_paths outlines the keys.` : "";
   const body = page.text ? truncateAtLine(page.text, maxChars, "Pass a larger max_chars, or fewer or narrower json_paths.") : "(nothing selected)";
-  return `${head(", the parts chosen by json_paths")}${body}${missed}`;
+  return `${head(", the parts chosen by json_paths")}${body}${missed}${inexact}`;
 }
 
 // Every part of the page the text leaves out is named, with a way to read it (Phase 5b rule).

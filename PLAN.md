@@ -474,7 +474,7 @@ How it gets built (written 2026-12-10, from the code):
 - **Built as the plan's details say**, in `content/json.js` (pure functions over the parsed value; unit tests in `test/unit/json.test.js`), with these additions:
   - **Three levels of keys, not two.** Two levels never reach `products[].variants[].available`, the plan's own example. Each line is the path that selects it (`products[].variants[].available: boolean`), so the outline teaches the syntax. At most 30 keys a level and 80 lines, so an object keyed by thousands of ids stays short.
   - **The sample item is shortened** (strings to 40 characters, arrays to their first item) before the cut at 500, so that it reaches past a long description.
-  - **Numbers come back as written.** `JSON.parse` rounds an id above 2^53, and Claude would act on a wrong id. The parser keeps the source text of any number JavaScript would write differently (`JSON.parse`'s source access and `JSON.rawJSON`, in Firefox since 135; the add-on needs 140). The fixture's large id is checked digit for digit end to end.
+  - **Numbers come back as written.** `JSON.parse` rounds an id above 2^53, and Claude would act on a wrong id. The parser keeps the source text of any number JavaScript would write differently (`JSON.parse`'s source access and `JSON.rawJSON`; checked in Nightly, and the add-on needs Firefox 140 or later). The fixture's large id is checked digit for digit end to end. A Firefox without them would round such numbers, and the result then says so and points to the raw text.
   - **The raw text is the document's own text**, not the page walk's, which collapsed runs of spaces inside strings.
   - **A short JSON document is never "No text content found"** (`{"a":1}` was, being under 10 characters).
 - **Selection rules settled.**
@@ -484,6 +484,8 @@ How it gets built (written 2026-12-10, from the code):
   - The first array on each branch is written one item to a line; everything inside an item is compact.
   - A path that matched nothing is named after any cut, with the hint that an array needs `[]`.
 - **Errors.** A path that isn't one, `json_paths` on a page that isn't JSON, `json_paths` with `ref_id`, and more than 20 paths or 200 characters (checked in the add-on as well as in the bridge's schema) each get their own message.
+- **Short outlines only.** A document just over 2,000 characters with many keys can have an outline as long as itself; it then comes back whole.
+- **Cost near the limit** (`.baseline/measure-json-big.txt`): a 4,953,912-character feed is outlined or selected from in 50 to 70 ms, and its raw text returned in about 95 ms, against the 25 s a page gets to answer. One of 5,357,552 characters is not parsed and returns its start with a line saying why.
 - **Live.** Supreme's feed answered the test browser "Access denied", so only Eric Emanuel's was measured. The plan's shell figure of about 1.5k tokens is met: about 1,250.
 - **JSON Lines stays text.** Each line is its own document, so the page doesn't parse as one and comes back as its lines. Outlining it line by line is not built; nothing has needed it.
 
@@ -499,7 +501,9 @@ How it gets built (written 2026-12-10, from the code):
 - **Still open on it:**
   - **JSON in a frame** is not covered; only top-level loads are changed. Leave it unless a real page needs it.
 
-Measured on Amazon: searching, choosing among 52 listings and changing the cart took about 20k tokens of tool output. These fixes should cut that by about a third; that figure is an estimate until measured.
+Measured on Amazon on 2026-12-09: searching, choosing among 52 listings and changing the cart took about 20k tokens of tool output. The plan guessed these fixes would cut that by about a third. The whole task was not run again; what was measured is each item by itself, in the three "built" notes above. On the live Amazon search page `get_page_text` returns 8% less text, and `find` on the fixture's 20 long links 38% less. On a 20-product Shopify feed the selection that cost about 19k tokens raw costs about 1,250.
+
+**Phase 5b closed (2026-12-10).** Each "Done when" line below is met and recorded in the notes above: step zero's check is a kept test; items 1 to 12 each have a fixture and a test with counts; the frames line and a frame's `ref_id` are tested end to end; the three JSON points are settled; the live Shopify feed through a selection costs about 1,250 tokens; Reddit and Amazon were read again live; both suites pass. Left open by decision: Amazon's unmarked sidebar stays (item 5), and repeats inside Amazon's results (a title whole and then cut) would need their own probe. Also open: the Windows CI race in the site-list test.
 
 **Done when:**
 
@@ -750,7 +754,7 @@ Phases 0 → 1 → 2 are the minimum for safe daily use and are mostly small, we
 
 - **5a** (small, built as 1.1.0) lets Claude hear your Allow without being told. It changes no limit.
 - **5d** (small to medium, built as 1.2.0) keeps links you click elsewhere out of Claude's window. It comes second because it closes a way for Claude to read a tab you never meant to hand over.
-- **5b** (medium) makes results cheaper to read and changes no limit.
+- **5b** (medium, built as 1.3.0, with 1.2.2 and 1.2.3 on the way) makes results cheaper to read and changes no limit.
 - **5c** (small to medium) adds a limit: the add-on refuses input to human checks. It comes last because it uses 5b's visibility rule.
 
 Each phase ends with the full unit and e2e suite passing and a new version number.
