@@ -1388,3 +1388,166 @@ describe("site list", () => {
     }
   });
 });
+
+describe("human checks", () => {
+  const SAMPLE = fileURLToPath(new URL("./pages/upload-sample.txt", import.meta.url));
+  const WHOLE = /^(\w+): tab (\d+) shows a check that only the user can pass \(Cloudflare\)\. Claude can't click, type or scroll here, and the user is asked to pass it\. Call computer with action "wait" for up to 30 s; it returns as soon as the check is gone\. After three waits, ask the user\./;
+  const INSIDE = (name) => new RegExp(`^(computer|form_input|file_upload): that is inside a human check \\(${name}\\), which only the user can complete\\. The rest of the page still works\\.`);
+  const NOTE = (tabId, name) => `Tab ${tabId} has a human check (${name}) that only the user can complete.`;
+  const refOf = async (tabId, query) => /- (f?\d*_?ref_\d+):/.exec(textOf(await h.call("find", { tabId, query })))?.[1];
+  // A point at the middle of an element of the page, or this far from its top left corner, in the pixels of a fresh
+  // screenshot.
+  async function pointAt(tabId, pagePart, selector, offset = null) {
+    const shot = textOf(await h.call("computer", { tabId, action: "screenshot" }));
+    const [, w] = /Screenshot (\d+)x(\d+)/.exec(shot).map(Number);
+    const context = await h.bidi.contextOf(pagePart);
+    const [x, y, width] = await h.bidi.evaluate(context, `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); const at = ${JSON.stringify(offset)}; return at ? [r.left + at[0], r.top + at[1], innerWidth] : [r.left + r.width / 2, r.top + r.height / 2, innerWidth]; })()`);
+    return [Math.round((x * w) / width), Math.round((y * w) / width)];
+  }
+
+  before(async () => {
+    await h.call("tabs_context", { createIfEmpty: true });
+  });
+
+  test("a whole-page check refuses every call but reading, waiting and leaving, with the handoff message", async () => {
+    const tabId = await openTab("/checks/whole");
+    // Every tool the bridge offers is in one of these lists.
+    const UNTABBED = ["tabs_context", "tabs_create", "browser_batch"];
+    const allowed = {
+      read_page: {}, get_page_text: {}, find: { query: "Go" }, read_console_messages: {}, read_network_requests: {},
+      "computer screenshot": { action: "screenshot" }, "computer zoom": { action: "zoom", region: [0, 0, 100, 100] }, "computer wait": { action: "wait", duration: 0.5 },
+    };
+    const go = await refOf(tabId, "Go button");
+    const refused = {
+      "computer left_click": { action: "left_click", coordinate: [100, 100] }, "computer ref click": { action: "left_click", ref: go }, "computer type": { action: "type", text: "x" },
+      "computer key": { action: "key", text: "Tab" }, "computer scroll": { action: "scroll", coordinate: [100, 100], scroll_direction: "down" }, "computer hover": { action: "hover", coordinate: [100, 100] },
+      "computer scroll_to": { action: "scroll_to", ref: go }, "computer drag": { action: "left_click_drag", start_coordinate: [10, 10], coordinate: [50, 50] },
+      form_input: { ref: go, value: "x" }, file_upload: { paths: [SAMPLE], ref: go }, resize_window: { width: 800, height: 600 },
+    };
+    const named = new Set([...UNTABBED, "navigate", "tabs_close", ...Object.keys({ ...allowed, ...refused }).map((k) => k.split(" ")[0])]);
+    assert.deepEqual(TOOLS.map((t) => t.name).filter((n) => !named.has(n)), []);
+    for (const [key, args] of Object.entries(allowed)) {
+      const result = await h.call(key.split(" ")[0], { tabId, ...args });
+      assert.equal(result.isError, false, `${key}: ${textOf(result)}`);
+      assert.doesNotMatch(textOf(result), /can't click, type or scroll here/, key);
+    }
+    assert.match(textOf(await h.call("get_page_text", { tabId })), /\nTab \d+ shows a check that only the user can pass \(Cloudflare\)\./);
+    for (const [key, args] of Object.entries(refused)) {
+      const result = await h.call(key.split(" ")[0], { tabId, ...args });
+      assert.equal(result.isError, true, key);
+      const match = WHOLE.exec(textOf(result));
+      assert.ok(match, `${key}: ${textOf(result)}`);
+      assert.deepEqual([match[1], Number(match[2])], [key.split(" ")[0], tabId]);
+    }
+    // A batch stops at its first refused step.
+    const batch = textOf(await h.call("browser_batch", { actions: [{ name: "find", input: { tabId, query: "Go" } }, { name: "computer", input: { tabId, action: "left_click", ref: go } }, { name: "get_page_text", input: { tabId } }] }));
+    assert.match(batch, /can't click, type or scroll here/);
+    assert.doesNotMatch(batch, /Performing security verification/);
+    // Nothing reached the page.
+    const context = await h.bidi.contextOf("checks/whole");
+    assert.equal(await h.bidi.evaluate(context, "document.getElementById('name').value"), "");
+    // Leaving works.
+    assert.equal((await h.call("navigate", { tabId, url: `${h.fixtures.a}/basic.html` })).isError, false);
+    assert.equal((await h.call("tabs_close", { tabId })).isError, false);
+  });
+
+  test("wait returns as soon as a whole-page check is gone, and input works again", async () => {
+    const tabId = await openTab("/checks/whole?pass=2500");
+    const started = Date.now();
+    const waited = textOf(await h.call("computer", { tabId, action: "wait", duration: 15 }));
+    assert.match(waited, /^The check \(Cloudflare\) is gone after \d+ s; the page can be used again\./);
+    assert.ok(Date.now() - started < 8000, String(Date.now() - started));
+    const clicked = await h.call("computer", { tabId, action: "left_click", coordinate: [10, 10] });
+    assert.equal(clicked.isError, false, textOf(clicked));
+    await h.call("tabs_close", { tabId });
+  });
+
+  test("with a check inside a page, the form still works, the check refuses input by ref, by point and by focus, and each result says it is there", async () => {
+    const tabId = await openTab("/checks.html");
+    const page = textOf(await h.call("read_page", { tabId, filter: "interactive" }));
+    assert.ok(page.endsWith(NOTE(tabId, "reCAPTCHA")) || page.includes(`\n${NOTE(tabId, "reCAPTCHA")}`), page);
+    // The rest of the page is Claude's.
+    assert.equal((await h.call("form_input", { tabId, ref: await refOf(tabId, "Name"), value: "Ada" })).isError, false);
+    const email = await refOf(tabId, "Email");
+    assert.equal((await h.call("computer", { tabId, action: "left_click", ref: email })).isError, false);
+    assert.equal((await h.call("computer", { tabId, action: "type", text: "ada@example.test" })).isError, false);
+    // By ref: an element inside the check's frame.
+    const tick = await refOf(tabId, "I'm not a robot");
+    assert.match(tick, /^f\d+_ref_\d+$/);
+    for (const [tool, args] of [["computer", { action: "left_click", ref: tick }], ["computer", { action: "scroll_to", ref: tick }], ["form_input", { ref: tick, value: true }]]) {
+      const result = await h.call(tool, { tabId, ...args });
+      assert.equal(result.isError, true, tool);
+      assert.match(textOf(result), INSIDE("reCAPTCHA"));
+    }
+    // By point: the middle of the check's frame.
+    const point = await pointAt(tabId, "checks.html", "#slot iframe");
+    for (const action of ["left_click", "hover"]) {
+      const result = await h.call("computer", { tabId, action, coordinate: point });
+      assert.equal(result.isError, true, action);
+      assert.match(textOf(result), INSIDE("reCAPTCHA"));
+    }
+    // By focus: Tab from the email field moves into the check's frame, and typing that follows it is refused.
+    assert.equal((await h.call("computer", { tabId, action: "left_click", ref: email })).isError, false);
+    await h.call("computer", { tabId, action: "key", text: "Tab" });
+    const typed = await h.call("computer", { tabId, action: "type", text: "robot" });
+    assert.equal(typed.isError, true, textOf(typed));
+    assert.match(textOf(typed), INSIDE("reCAPTCHA"));
+    const frame = await h.bidi.contextOf("recaptcha/api2/anchor");
+    assert.deepEqual(await h.bidi.evaluate(frame, "[document.getElementById('tick').checked, document.getElementById('word').value, document.getElementById('said').textContent]"), [false, "", ""]);
+    // Reading the check is allowed.
+    assert.equal((await h.call("read_page", { tabId, ref_id: tick })).isError, false);
+    // The form was filled and can be sent.
+    const context = await h.bidi.contextOf("checks.html");
+    assert.deepEqual(await h.bidi.evaluate(context, "[document.getElementById('name').value, document.getElementById('email').value]"), ["Ada", "ada@example.test"]);
+    assert.equal((await h.call("computer", { tabId, action: "left_click", ref: await refOf(tabId, "Place order") })).isError, false);
+    assert.equal(await h.bidi.evaluate(context, "document.getElementById('sent').textContent"), "sent");
+    await h.call("tabs_close", { tabId });
+  });
+
+  test("the reCAPTCHA badge and a challenge frame kept hidden change nothing", async () => {
+    for (const kind of ["badge", "hidden"]) {
+      const tabId = await openTab(`/checks.html?kind=${kind}`);
+      const page = textOf(await h.call("read_page", { tabId }));
+      assert.doesNotMatch(page, /human check/, kind);
+      if (kind === "badge") {
+        const result = await h.call("computer", { tabId, action: "left_click", coordinate: await pointAt(tabId, `checks.html?kind=${kind}`, "iframe") });
+        assert.equal(result.isError, false, textOf(result));
+      }
+      await h.call("tabs_close", { tabId });
+    }
+  });
+
+  test("Turnstile in a closed shadow root is found and refused by point, and once it has answered it no longer counts", async () => {
+    const tabId = await openTab("/checks.html?kind=shadow");
+    assert.match(textOf(await h.call("read_page", { tabId, filter: "interactive" })), new RegExp(NOTE(tabId, "Cloudflare Turnstile").replace(/[()]/g, "\\$&")));
+    const result = await h.call("computer", { tabId, action: "left_click", coordinate: await pointAt(tabId, "checks.html?kind=shadow", "#slot > div", [150, 32]) });
+    assert.equal(result.isError, true, textOf(result));
+    assert.match(textOf(result), INSIDE("Cloudflare Turnstile"));
+    await h.call("tabs_close", { tabId });
+    const answered = await openTab("/checks.html?kind=answered");
+    await eventually(async () => assert.doesNotMatch(textOf(await h.call("read_page", { tabId: answered, filter: "interactive" })), /human check/));
+    await h.call("tabs_close", { tabId: answered });
+  });
+
+  test("after the check has stayed a moment, the pill tells the user the page needs them, and says so no longer once it is gone", async () => {
+    const tabId = await openTab("/checks.html?remove=6000");
+    const context = await h.bidi.contextOf("checks.html?remove=6000");
+    const pill = async () => {
+      const box = await h.bidi.locate(context, "div:has(> button)", await h.bidi.shadowRootOf(context, "claude-firefox-indicator"));
+      return (await h.bidi.centerOf(context, box))[2];
+    };
+    assert.match(textOf(await h.call("computer", { tabId, action: "wait", duration: 4 })), /^Waited 4 second\(s\); the check \(reCAPTCHA\) is still there\. It is the user's to complete\.$/);
+    assert.match(await pill(), /^This page needs you: finish the check/);
+    assert.match(textOf(await h.call("computer", { tabId, action: "wait", duration: 10 })), /is gone after/);
+    assert.match(await pill(), /^Claude is using this window/);
+    await h.call("tabs_close", { tabId });
+  });
+
+  test("wait returns as soon as a check inside a page is gone", async () => {
+    const tabId = await openTab("/checks.html?remove=2500");
+    const waited = textOf(await h.call("computer", { tabId, action: "wait", duration: 15 }));
+    assert.match(waited, /^The check \(reCAPTCHA\) is gone after \d+ s; the page can be used again\./);
+    assert.doesNotMatch(textOf(await h.call("read_page", { tabId })), /human check/);
+    await h.call("tabs_close", { tabId });
+  });
+});

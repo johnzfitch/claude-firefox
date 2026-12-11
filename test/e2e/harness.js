@@ -12,7 +12,7 @@ import { install, uninstall } from "../../host/src/install.js";
 import { bridgeAddress, useIdentity } from "../../host/src/paths.js";
 import { CLAUDE_CODE_CLIENT } from "../../host/src/mcp-server.js";
 import { UPLOAD_CONFIG_FILE } from "../../host/src/uploads.js";
-import { startFixtures } from "./fixtures.js";
+import { CHECK_HOSTS, startFixtures } from "./fixtures.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const DEFAULT_FIREFOX = {
@@ -152,8 +152,10 @@ async function connectBidi(port) {
     },
     async contextOf(urlPart) {
       const { contexts } = await send("browsingContext.getTree", {});
-      const found = contexts.find((c) => c.url.includes(urlPart));
-      if (!found) throw new Error(`No tab shows ${urlPart}: ${contexts.map((c) => c.url).join(", ")}`);
+      // Tabs first, then the frames in them, level by level.
+      let found = null;
+      for (let level = contexts; level.length && !found; level = level.flatMap((c) => c.children ?? [])) found = level.find((c) => c.url.includes(urlPart));
+      if (!found) throw new Error(`No tab or frame shows ${urlPart}: ${contexts.map((c) => c.url).join(", ")}`);
       return found.context;
     },
     // Resolves to the shared id of the host's shadow root, closed ones included.
@@ -280,6 +282,9 @@ export async function startHarness() {
     // A new profile fetches its media plugins about 20 s after startup and writes each archive in a single IOUtils call.
     // IOUtils runs calls one at a time, so on a slow disk that write holds up the downloads' own file operations for seconds.
     "--pref", "media.gmp-manager.updateEnabled=false",
+    // The human-check fixtures are served under the check providers' own host names, which this profile resolves to the
+    // fixture servers; their preloaded HTTPS rule is turned off so plain http reaches them. This profile only.
+    "--pref", `network.dns.localDomains=${CHECK_HOSTS.join(",")}`, "--pref", "network.stricttransportsecurity.preloadlist=false",
     // The Remote Agent's recommended prefs would change focus handling, popup blocking and background throttling, which these tests rely on.
     `--arg=--remote-debugging-port=${bidiPort}`, "--pref", "remote.prefs.recommended=false",
   ], {

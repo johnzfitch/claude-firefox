@@ -14,6 +14,7 @@ import { createPanel } from "./panel.js";
 import { createSessions } from "./sessions.js";
 import { createSiteFilter } from "./sitefilter.js";
 import { createJsonText } from "./jsontext.js";
+import { createChecks } from "./checks.js";
 import { REFUSED_TITLE, createSitePolicy, createSiteSettings } from "./sites.js";
 import { HIDDEN_TITLE, hidesPage } from "./urls.js";
 import { createStops } from "./stops.js";
@@ -53,6 +54,8 @@ owners.install();
 const siteFilter = createSiteFilter({ api, policy: sites, owners });
 siteFilter.install();
 createJsonText({ api, owners }).install();
+const checks = createChecks({ api, content });
+checks.install();
 const panel = createPanel({ api, approval, control });
 api.commands.onCommand.addListener((command) => {
   if (command === "stop-all") panel.stopAll().catch(() => {});
@@ -100,10 +103,10 @@ api.runtime.onMessage.addListener((msg, sender) => {
 const tools = {
   ...tabTools({ api, sessions, sites }),
   ...pageTools({ api, content }),
-  ...computerTool({ api, content, capture, sites, confirms: presence }),
+  ...computerTool({ api, content, capture, sites, confirms: presence, checks }),
   ...logTools({ store }),
 };
 
 let native = null;
-const dispatch = createDispatcher({ tools, sessions, activity, control, dialogs, approval, sites: siteFilter, send: (msg) => native.send(msg), ownOrigin: api.runtime.getURL("") });
+const dispatch = createDispatcher({ tools, sessions, activity, control, dialogs, approval, sites: siteFilter, checks, send: (msg) => native.send(msg), ownOrigin: api.runtime.getURL("") });
 native = connectNative({ api, name: HOST_NAME, onMessage: dispatch, onDisconnect: () => approval.forgetAll() });

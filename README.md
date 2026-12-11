@@ -48,6 +48,12 @@ Claude Code ──▶ claude-firefox mcp ──socket or pipe──▶ native ho
   - Only page and frame loads are blocked. A page Claude can use can still fetch data or images from a listed site.
   - Only the settings page can change the list, and only with your own clicks and key presses. No tool can read or change it.
 
+- **Human checks are yours.** Claude doesn't tick "I am human" boxes or solve CAPTCHAs, and the add-on refuses its input to them:
+  - On Cloudflare's "Just a moment…" page (recognized by the `cf-mitigated: challenge` header it is sent with), Claude can only read the page, take screenshots, wait, navigate away or close the tab.
+  - A reCAPTCHA, hCaptcha or Cloudflare Turnstile box inside a page is refused to clicks, typing and keys aimed into it, by ref, by position or by following the focus; the rest of the page still works. The reCAPTCHA badge, and challenge frames kept hidden, change nothing. A box whose answer is already in the page counts as passed.
+  - After a check has been there 3 seconds, the Stop bar says "This page needs you: finish the check" and the window flashes in the taskbar, once per page load, without coming to the front. Claude's `wait` returns as soon as the check is gone.
+  - Recognition is best-effort; a check it misses behaves as before, and Claude stops and asks you.
+
 ## Tools
 
 | Tool | What it does |

@@ -1,12 +1,17 @@
 import { ENDED_MESSAGE } from "./approval.js";
 import { STOPPED_MESSAGE } from "./control.js";
 import { webPageError } from "./urls.js";
+import { allowedOnWholePage, inPageMessage, inPageNote, wholePageMessage } from "./checks.js";
+import { parseRef } from "./tree.js";
 
 // ownOrigin is the add-on's own address prefix, as runtime.getURL("") gives it. Its pages hold the controls only the user may press.
 // Calls that a tab on a refused site, or on a page that isn't a web page, still takes, so Claude can leave it.
 const LEAVES = new Set(["navigate", "tabs_close"]);
 
-export function createDispatcher({ tools, sessions, activity, control, dialogs, send, ownOrigin, approval, sites }) {
+// With no human-check recognition given (unit tests of other rules), no tab has a check.
+const NO_CHECKS = { find: async () => ({ whole: null, blocked: new Map(), names: [], any: false }), notice: async () => {} };
+
+export function createDispatcher({ tools, sessions, activity, control, dialogs, send, ownOrigin, approval, sites, checks = NO_CHECKS }) {
   if (!ownOrigin) throw new Error("createDispatcher needs the add-on's own origin");
   if (!approval) throw new Error("createDispatcher needs the session approval");
   if (!sites) throw new Error("createDispatcher needs the site filter");
@@ -39,19 +44,32 @@ export function createDispatcher({ tools, sessions, activity, control, dialogs, 
         const tab = await sessions.ownedTab(sessionId, tabId);
         // Firefox already keeps the add-on's scripts out of its own pages; this also covers the calls that need no script.
         if (String(tab.url ?? "").startsWith(ownOrigin)) throw new Error(`${tool}: tab ${tabId} shows one of this add-on's own pages, which Claude can't use. Use another tab.`);
+        let checked = await NO_CHECKS.find();
         if (!LEAVES.has(tool)) {
           const other = webPageError(String(tab.url ?? ""));
           if (other) throw new Error(`${tool}: Claude can't use tab ${tabId}: ${other}. Navigate it to a web page or close it.`);
           const refused = await sites.refusalFor(tab);
           if (refused) throw new Error(`${tool}: Claude can't use tab ${tabId}: ${refused}. Navigate it to another site or close it.`);
+          // Human checks are the user's (Phase 5c): a whole-page one leaves Claude only reading, waiting and leaving;
+          // one inside the page refuses input aimed into its frame, here for refs and in computer for everything else.
+          checked = await checks.find(tab).catch(() => checked);
+          await checks.notice(tab, checked).catch(() => {});
+          if (checked.whole && !allowedOnWholePage(tool, args)) throw new Error(wholePageMessage(tool, tabId, checked.whole));
+          if (checked.blocked.size && (tool === "form_input" || tool === "file_upload") && typeof args.ref === "string") {
+            const into = checked.blocked.get(parseRef(args.ref).frameId);
+            if (into) throw new Error(inPageMessage(tool, into));
+          }
         }
         await sessions.activate(tab);
         activity.start(tab.id);
         try {
-          const content = toContent(await def.run({ sessionId, args: { ...args, tabId }, tab, signal }));
+          const content = toContent(await def.run({ sessionId, args: { ...args, tabId }, tab, signal, checked }));
           // Stop already rejected this call, so its dialog reports wait for the next one.
           if (signal.aborted) return content;
-          return [...content, ...dialogs.take(tab.id, sessionId).map((text) => ({ type: "text", text }))];
+          // A wait reports on the check itself.
+          const waited = tool === "computer" && args.action === "wait";
+          const check = waited ? [] : checked.whole ? [`Tab ${tabId} shows a check that only the user can pass (${checked.whole}).`] : checked.names.length ? [inPageNote(tabId, checked.names)] : [];
+          return [...content, ...check.map((text) => ({ type: "text", text })), ...dialogs.take(tab.id, sessionId).map((text) => ({ type: "text", text }))];
         } finally {
           activity.end(tab.id);
         }

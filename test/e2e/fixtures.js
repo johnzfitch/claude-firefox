@@ -49,12 +49,39 @@ function feed(count = 20) {
 }
 const FEED = feed();
 
+// The human-check providers' hosts, resolved to the fixture servers in the test profile (harness.js).
+export const CHECK_HOSTS = ["www.google.com", "newassets.hcaptcha.com", "challenges.cloudflare.com"];
+
 // Every request either server received, as "host path?query", so a test can show a request was never sent.
 const received = [];
+
+// Imitations of the providers' frames, served under their host names: a box to tick and a field, nothing real.
+const CHECK_FRAME = (name) => `<!doctype html><title>${name}</title><body style="margin:0;font:14px sans-serif"><label><input type="checkbox" id="tick"> I'm not a robot</label> <input id="word" placeholder="type here"> <button id="verify">Verify</button><p id="said"></p>
+<script>for (const id of ["tick", "verify"]) document.getElementById(id).addEventListener("click", () => { document.getElementById("said").textContent = id + " pressed"; });</script>`;
+
+// Cloudflare's whole-page challenge, imitated: its header, a 403, a Turnstile frame and nothing else to use. With
+// ?pass=ms it goes on to the site by itself after that long, as the real one does once it is passed.
+function wholeCheck(url, port) {
+  const pass = url.searchParams.get("pass");
+  return `<!doctype html><title>Just a moment...</title><h1>Performing security verification</h1><p>This website uses a security service to protect against malicious bots.</p>
+<input id="name" placeholder="name"> <button id="go">Go</button>
+<iframe src="http://challenges.cloudflare.com:${port}/cdn-cgi/challenge-platform/h/b/turnstile/f/av0/rch/x/0x4AAAAAAADnPIDROrmt1Wwj/dark/fbE/new/normal" width="300" height="65" style="border:0"></iframe>
+${pass ? `<script>setTimeout(() => location.replace("/basic.html?passed"), ${Number(pass)});</script>` : ""}`;
+}
 
 function handler(req, res) {
   const url = new URL(req.url, "http://fixture");
   received.push(`${req.headers.host} ${url.pathname}${url.search}`);
+  if (CHECK_HOSTS.includes(String(req.headers.host).split(":")[0])) {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(CHECK_FRAME(url.pathname));
+    return;
+  }
+  if (url.pathname === "/checks/whole") {
+    res.writeHead(403, { "content-type": "text/html; charset=utf-8", "cf-mitigated": "challenge", server: "cloudflare" });
+    res.end(wholeCheck(url, String(req.headers.host).split(":")[1]));
+    return;
+  }
   if (url.pathname === "/api/redirect") {
     res.writeHead(302, { location: url.searchParams.get("to") ?? "/" });
     res.end();

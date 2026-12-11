@@ -23,7 +23,7 @@
       "all_frames": true,
       "match_about_blank": true,
       "run_at": "document_start",
-      "js": ["content/console-hook.js", "content/dialogs.js", "content/dom.js", "content/tree.js", "content/form.js", "content/json.js", "content/text.js", "content/input.js", "content/router.js"]
+      "js": ["content/console-hook.js", "content/dialogs.js", "content/dom.js", "content/tree.js", "content/form.js", "content/json.js", "content/text.js", "content/input.js", "content/checks.js", "content/router.js"]
     },
     {
       "matches": ["<all_urls>"],

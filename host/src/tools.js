@@ -32,6 +32,7 @@ export const TOOLS = [
       "* Clicks, type and key wait up to 0.5 s for a navigation to start and then up to 10 s for it to finish, and report where the page went.",
       "* In this session's tabs, alert() is dismissed, confirm() answers Cancel and prompt() returns its default text; the result shows each dialog and the answer given. To answer OK to a confirm(), such as \"Delete this item?\", repeat the click, type or key with accept_confirm: true. \"Leave page?\" checks are skipped, and the result says when a page had one set through onbeforeunload.",
       '* key takes space-separated keys or chords, e.g. "Enter", "Tab", "shift+Tab", "cmd+a", "Page_Down". Use "cmd" on macOS.',
+      "* Human checks (CAPTCHAs, Cloudflare's \"Just a moment\" page) are the user's: input into them is refused, and the user is shown that the page needs them. Never try to pass one. On a tab with a check, wait looks again once a second and returns as soon as the check is gone.",
     ].join("\n"),
     inputSchema: {
       type: "object",

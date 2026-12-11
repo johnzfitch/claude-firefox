@@ -45,7 +45,7 @@ function setup(replies = {}, { suffix = "", refused = () => null } = {}) {
   };
   const { computer } = computerTool({ api, content, capture, watch, confirms, sites: { refusal: refused } });
   const tab = { id: 1, url: "https://a.test/", windowId: 3, groupId: 9 };
-  return { run: (args, signal) => computer.run({ tab, args, signal }), calls, created, grouped, watched, confirming };
+  return { run: (args, signal, checked) => computer.run({ tab, args, signal, checked }), calls, created, grouped, watched, confirming };
 }
 
 test("coordinate clicks map to CSS pixels, accept numeric strings and carry the host guard", async () => {
@@ -163,4 +163,48 @@ test("an aborted wait returns early", async () => {
   controller.abort();
   await waiting;
   assert.ok(Date.now() - started < 1000);
+});
+
+const checkedFrames = (entries) => ({ whole: null, blocked: new Map(entries), names: [...new Set(entries.map(([, name]) => name))], any: entries.length > 0 });
+
+test("input into a human check's frame is refused, whether by ref, by a point that lands on it, or by the focus", async () => {
+  const checked = checkedFrames([[7, "reCAPTCHA"], [8, "reCAPTCHA"]]);
+  const refused = /^Error: computer: that is inside a human check \(reCAPTCHA\), which only the user can complete\. The rest of the page still works\./;
+  for (const [args, replies] of [
+    [{ action: "left_click", ref: "f7_ref_3" }, {}],
+    [{ action: "scroll_to", ref: "f8_ref_1" }, {}],
+    [{ action: "left_click", coordinate: [10, 20] }, { "0:input.click": { redirect: { frameId: 7, x: 5, y: 6 } } }],
+    [{ action: "hover", coordinate: [10, 20] }, { "0:input.hover": { redirect: { frameId: 7, x: 5, y: 6 } } }],
+    [{ action: "scroll", coordinate: [10, 20], scroll_direction: "down" }, { "0:input.scroll": { redirect: { frameId: 7, x: 5, y: 6 } } }],
+    [{ action: "type", text: "hi" }, { "0:input.type": { redirect: { frameId: 7 } } }],
+    [{ action: "key", text: "space" }, { "0:input.keys": { redirect: { frameId: 8 } } }],
+  ]) {
+    const { calls, run } = setup(replies);
+    await assert.rejects(run(args, undefined, checked), refused, JSON.stringify(args));
+    // Nothing was sent into the check's frame.
+    assert.ok(calls.every(([frameId]) => frameId !== 7 && frameId !== 8), JSON.stringify(calls));
+  }
+  // Elsewhere on the same page, input works.
+  assert.equal(await setup().run({ action: "left_click", ref: "f9_ref_1" }, undefined, checked), "Clicked f9_ref_1");
+});
+
+test("wait on a tab with a check looks again once a second and returns as soon as it is gone", async () => {
+  let left = 2;
+  const found = [];
+  const checks = {
+    find: async (tab) => { found.push(tab.id); left -= 1; return left > 0 ? checkedFrames([[7, "hCaptcha"]]) : checkedFrames([]); },
+    notice: async () => {},
+  };
+  const { computer } = computerTool({ api: { tabs: { get: async (id) => ({ id, url: "https://a.test/" }) } }, content: {}, capture: {}, confirms: {}, sites: {}, checks });
+  const start = Date.now();
+  const text = await computer.run({ tab: { id: 1 }, args: { action: "wait", duration: 10 }, checked: checkedFrames([[7, "hCaptcha"]]) });
+  assert.match(text, /^The check \(hCaptcha\) is gone after 2 s; the page can be used again\.$/);
+  assert.ok(Date.now() - start < 3500, String(Date.now() - start));
+  assert.deepEqual(found, [1, 1]);
+  // A check that stays: the whole wait, then says so.
+  const staying = { find: async () => checkedFrames([[7, "hCaptcha"]]), notice: async () => {} };
+  const tool = computerTool({ api: { tabs: { get: async (id) => ({ id }) } }, content: {}, capture: {}, confirms: {}, sites: {}, checks: staying }).computer;
+  assert.equal(await tool.run({ tab: { id: 1 }, args: { action: "wait", duration: 1.2 }, checked: checkedFrames([[7, "hCaptcha"]]) }), "Waited 1.2 second(s); the check (hCaptcha) is still there. It is the user's to complete.");
+  // Without a check, a plain wait.
+  assert.equal(await tool.run({ tab: { id: 1 }, args: { action: "wait", duration: 0.1 } }), "Waited 0.1 second(s)");
 });

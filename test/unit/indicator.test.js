@@ -78,3 +78,17 @@ test("the pill button never takes focus from the page", () => {
   button.dispatchEvent(down);
   assert.equal(down.defaultPrevented, true);
 });
+
+test("while the page has a human check, the active pill asks the user to finish it", () => {
+  const { w, roots, indicator } = setup();
+  indicator.check({ on: true });
+  assert.equal(w.document.querySelector("claude-firefox-indicator"), null);
+  indicator.session({ state: "active" });
+  assert.match(roots[0].textContent, /This page needs you: finish the check/);
+  assert.equal(roots[0].querySelector("button").textContent, "Stop");
+  indicator.session({ state: "stopped" });
+  assert.match(roots[0].textContent, /^Stopped/);
+  indicator.session({ state: "active" });
+  indicator.check({ on: false });
+  assert.match(roots[0].textContent, /Claude is using this window/);
+});

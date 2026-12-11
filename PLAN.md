@@ -579,6 +579,27 @@ Limits to write into `SECURITY.md`:
 - The pill's wording and the taskbar attention are seen in Nightly by hand.
 - `SECURITY.md` and the tool descriptions are updated, and the bridge is reinstalled.
 
+### Sightings (2026-12-11, in Nightly; `.baseline/probe-checks.txt` to `probe-checks4.txt`)
+
+Claude loaded and read each page and pressed nothing.
+
+- **reCAPTCHA.** The checkbox is `www.google.com/recaptcha/api2/anchor?…&size=normal`, 304x78. The badge of the score-only kind is the same address with `size=invisible`, 256x60 and shown: an address alone would have marked every page that carries it, so `size=invisible` is left out by name. The challenge frame (`api2/bframe`) is on the page from the start, inside a holder with `visibility: hidden` at y=-9999. No `recaptcha.net` or `enterprise` address was seen, so neither is listed.
+- **hCaptcha.** `newassets.hcaptcha.com/captcha/v1/<hash>/static/hcaptcha.html`, with `#frame=checkbox` (302x76) or `#frame=challenge` (hidden until needed).
+- **Turnstile.** `challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile/…`, 300x65 or 256x65, inside a **closed** shadow root, so the page's own `querySelectorAll` can't see it; the add-on's script can (`openOrClosedShadowRoot`).
+- **Cloudflare's whole page** (scrapingcourse.com): title "Just a moment...", translated in a German profile ("Nur einen Moment…"), so the title is no test. The response is a 403 with `cf-mitigated: challenge`, which the in-page widget's pages don't carry; that header is the test. The page holds a Turnstile frame too.
+- **Answered checks.** Each provider writes its token into a field in the page when the check is passed, while its frame stays: `g-recaptcha-response` (a textarea), `h-captcha-response`, `cf-turnstile-response`. With Turnstile's always-pass test key the field filled within 4 s. hCaptcha pages carry a `g-recaptcha-response` field as well.
+- **Not seen, so not listed:** Arkose (its demo host doesn't exist), DataDome, Google's `/sorry/`, Amazon's checkpoint. They go in when one is seen and recorded.
+
+### Built (1.4.0)
+
+- **`background/checks.js`.** `providerOf(address)` recognizes the three providers' frames (http as well as https, which only the test profile sees). The whole-page mark comes from a non-blocking `webRequest.onHeadersReceived` listener on top-level responses, staged by tab and address and taken when the top frame commits the same address. Firefox reports a late commit of `about:blank` in a new tab's top frame after the page itself has committed, seen in the first end-to-end run, where it wiped the mark; those commits are skipped, as `logs.js` already does. The mark holds only while the tab shows the address it came with, and follows `history.replaceState` and fragment changes. `find(tab)` takes the frames from `getAllFrames`, and only when one is a provider's asks the script in its parent frame (`content/checks.js`, `checks.inspect`) which of them it draws (the same `checkVisibility` test as 5b, plus opacity, at least 30x30, not placed off the page) and which answer fields are filled. Frames inside a check's frame count as the check's.
+- **Dispatcher.** After the site check, every tab-scoped call except `navigate` and `tabs_close` looks for checks. A whole-page check refuses everything outside the named set. `form_input` and `file_upload` with a ref inside a check's frame are refused. Each result on a tab with a check carries one line saying so, except `wait`'s, which reports on the check itself.
+- **`computer`.** `act` refuses before sending anything into a check's frame, on each hop, which covers refs, positions and the focus. `wait` on a tab with a check looks again once a second and returns when the check is gone.
+- **Telling the user.** After a check has been there 3 s (`HOLD_MS`; Cloudflare's page often passes by itself), the pill reads "This page needs you: finish the check" with Stop unchanged, and `windows.update(windowId, { drawAttention: true })` is called once per page load. The pill goes back when a call finds the check gone.
+- **Wording** as drafted, except "the user has been asked" became "the user is asked to pass it", since the request waits for the 3 s.
+- **Tests.** Unit: `checks.test.js` (recognition from the recorded addresses, the header's timing, frames shown and answered, once per page load), and refusals and `wait` in `computer.test.js` and `dispatch.test.js`. End to end, on fixtures served under the providers' host names (the test profile maps them to the fixture server with `network.dns.localDomains`): the whole page, against every tool the bridge offers; a form filled around a checkbox while clicks by ref and by position and typing that followed Tab into the frame are refused and nothing reaches it; the badge and the hidden challenge; Turnstile in a closed shadow root, and answered; `wait` returning early for both kinds; the pill's label.
+- One full end-to-end run failed two session-approval tests ("no window yet" after 13 s, then a BiDi "no such frame"); they passed alone, and the next full run passed 90 of 90. Open, like the CI flake above.
+
 ## Phase 5d: your links stay out of Claude's window (small to medium; build after 5a)
 
 Asked for on 2026-12-10. Firefox opens a link you click in another program as a new tab in the window it used most recently. When that is Claude's window, your link lands there, and every tab in a session's window is Claude's. So this is a privacy fix as well as a convenience.

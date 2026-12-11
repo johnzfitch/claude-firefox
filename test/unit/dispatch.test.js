@@ -330,3 +330,51 @@ test("blocked loads are reported on the session's next call, once, and dropped w
   await dispatch({ type: "session_closed", sessionId: "gone" });
   assert.equal(notes.has("gone"), false);
 });
+
+function withChecks(found, tools) {
+  const sent = [];
+  const noticed = [];
+  const checks = { find: async () => found, notice: async (tab, f) => noticed.push([tab.id, f.any]) };
+  const sessions = { ownedTab: async (_s, tabId) => ({ id: tabId, url: "https://shop.test/" }), activate: async () => {}, tabChanges: async () => "" };
+  const dispatch = createDispatcher({ tools, sessions, activity: { start() {}, end() {} }, control: { run: (_id, fn) => fn(new AbortController().signal), close: async () => {} }, dialogs: { take: () => [] }, send: (m) => sent.push(m), ownOrigin: OWN, approval: ALLOW_ALL, sites: OPEN_SITES, checks });
+  return { dispatch, sent, noticed };
+}
+const ran = (name) => ({ tabScoped: true, run: async ({ checked }) => `${name} ran${checked?.any ? " (check passed in)" : ""}` });
+
+test("a whole-page check refuses every call but reading, waiting and leaving, with the handoff message", async () => {
+  const tools = Object.fromEntries(["read_page", "get_page_text", "find", "read_console_messages", "read_network_requests", "navigate", "tabs_close", "form_input", "file_upload", "computer"].map((n) => [n, ran(n)]));
+  const { dispatch, sent, noticed } = withChecks({ whole: "Cloudflare", blocked: new Map(), names: [], any: true }, tools);
+  for (const tool of ["read_page", "get_page_text", "find", "read_console_messages", "read_network_requests"]) await dispatch(call(tool, { tabId: 12 }));
+  assert.ok(sent.every((m) => !m.isError && m.content[1]?.text === "Tab 12 shows a check that only the user can pass (Cloudflare)."), JSON.stringify(sent));
+  sent.length = 0;
+  for (const action of ["screenshot", "zoom", "wait"]) await dispatch(call("computer", { tabId: 12, action }));
+  assert.ok(sent.every((m) => !m.isError), JSON.stringify(sent));
+  // A wait reports on the check itself, so it gets no extra line.
+  assert.equal(sent[2].content.length, 1);
+  sent.length = 0;
+  for (const [tool, args] of [["computer", { action: "left_click" }], ["computer", { action: "type" }], ["computer", { action: "key" }], ["computer", { action: "scroll" }], ["computer", { action: "hover" }], ["computer", { action: "left_click_drag" }], ["computer", { action: "scroll_to" }], ["computer", {}], ["form_input", {}], ["file_upload", {}]]) {
+    await dispatch(call(tool, { tabId: 12, ...args }));
+  }
+  assert.ok(sent.every((m) => m.isError), JSON.stringify(sent));
+  assert.equal(sent[0].content[0].text, 'computer: tab 12 shows a check that only the user can pass (Cloudflare). Claude can\'t click, type or scroll here, and the user is asked to pass it. Call computer with action "wait" for up to 30 s; it returns as soon as the check is gone. After three waits, ask the user.');
+  assert.match(sent[8].content[0].text, /^form_input: tab 12 shows a check/);
+  // navigate and tabs_close always pass and aren't checked at all.
+  noticed.length = 0;
+  sent.length = 0;
+  await dispatch(call("navigate", { tabId: 12 }));
+  await dispatch(call("tabs_close", { tabId: 12 }));
+  assert.deepEqual(sent.map((m) => [m.isError, m.content.length]), [[false, 1], [false, 1]]);
+  assert.equal(noticed.length, 0);
+});
+
+test("with a check inside the page, form_input and file_upload are refused only for refs inside it, and each result says the check is there", async () => {
+  const found = { whole: null, blocked: new Map([[7, "reCAPTCHA"]]), names: ["reCAPTCHA"], any: true };
+  const { dispatch, sent } = withChecks(found, { form_input: ran("form_input"), file_upload: ran("file_upload"), read_page: ran("read_page") });
+  await dispatch(call("form_input", { tabId: 12, ref: "f7_ref_2", value: "x" }));
+  await dispatch(call("file_upload", { tabId: 12, ref: "f7_ref_5" }));
+  await dispatch(call("form_input", { tabId: 12, ref: "ref_4", value: "x" }));
+  await dispatch(call("read_page", { tabId: 12 }));
+  assert.deepEqual(sent.map((m) => m.isError), [true, true, false, false]);
+  assert.match(sent[0].content[0].text, /^form_input: that is inside a human check \(reCAPTCHA\), which only the user can complete\. The rest of the page still works\./);
+  assert.deepEqual(sent[2].content.map((c) => c.text), ["form_input ran (check passed in)", "Tab 12 has a human check (reCAPTCHA) that only the user can complete."]);
+});

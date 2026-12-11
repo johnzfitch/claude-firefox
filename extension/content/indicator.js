@@ -4,6 +4,8 @@
   const SVG = "http://www.w3.org/2000/svg";
   const ACCENT = "124, 92, 255";
   const PILL = { active: ["Claude is using this window", "Stop"], stopped: ["Stopped", "Resume"] };
+  // Shown instead of the active label while this page has a human check that only the user can pass.
+  const CHECK_LABEL = "This page needs you: finish the check";
   let host = null;
   let glow = null;
   let cursor = null;
@@ -14,6 +16,7 @@
   let visible = false;
   let suspended = false;
   let session = null;
+  let check = false;
 
   function build() {
     // A host left by an injection from before an add-on reload no longer has a working button.
@@ -62,6 +65,7 @@
     cursor.style.display = visible ? "block" : "none";
     pill.style.display = session ? "flex" : "none";
     if (session) [pillLabel.textContent, pillButton.textContent] = PILL[session];
+    if (session === "active" && check) pillLabel.textContent = CHECK_LABEL;
     host.style.display = (visible || session) && !suspended ? "block" : "none";
   }
 
@@ -90,6 +94,12 @@
       session = state === "active" || state === "stopped" ? state : null;
       if (!session && !host) return {};
       render();
+      return {};
+    },
+    check({ on }) {
+      check = Boolean(on);
+      // Before the session state arrives there is no pill to change; the state's render shows it.
+      if (host) render();
       return {};
     },
     moveCursor({ x, y }) {

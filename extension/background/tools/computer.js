@@ -2,6 +2,7 @@ import { assertSameHost, guardFor } from "../guard.js";
 import { watchNavigation } from "../navigation.js";
 import { parseRef } from "../tree.js";
 import { webAddressError } from "../urls.js";
+import { inPageMessage } from "../checks.js";
 
 const CLICKS = {
   left_click: ["left", 1, "Clicked"],
@@ -28,11 +29,20 @@ const clampInt = (value, min, max, fallback) => {
 };
 const image = (shot) => ({ type: "image", data: shot.base64, mimeType: shot.mimeType });
 
-export function computerTool({ api, content, capture, sites, confirms, watch = watchNavigation }) {
-  async function act(tab, frameId, op, opArgs, action) {
+const NOTHING_CHECKED = { whole: null, blocked: new Map(), names: [], any: false };
+// How often wait looks again at a tab with a human check.
+const RECHECK_MS = 1000;
+
+export function computerTool({ api, content, capture, sites, confirms, checks = null, watch = watchNavigation }) {
+  // Every pointer and key action passes here. A frame that is part of a human check is refused before anything is sent
+  // into it, whether the action named it by ref, a point landed on it, or the focus led into it.
+  async function act(tab, frameId, op, opArgs, action, checked = NOTHING_CHECKED) {
     let frame = frameId;
+    if (checked.blocked.has(frame)) throw new Error(inPageMessage("computer", checked.blocked.get(frame)));
     let args = { ...opArgs, guard: await guardFor(api, tab, frameId, action) };
     for (let hop = 0; ; hop++) {
+      const into = checked.blocked.get(frame);
+      if (into) throw new Error(inPageMessage("computer", into));
       const result = (await content.call(tab.id, frame, op, args)) ?? {};
       if (!result.redirect) return result;
       if (hop >= 4) throw new Error("Too many nested frames");
@@ -64,12 +74,12 @@ export function computerTool({ api, content, capture, sites, confirms, watch = w
     return [{ type: "text", text: `Screenshot ${shot.width}x${shot.height} (jpeg)${scaled}` }, image(shot)];
   }
 
-  async function perform(tab, args, signal) {
+  async function perform(tab, args, signal, checked = NOTHING_CHECKED) {
     const { action } = args;
     if (CLICKS[action]) {
       const [button, count, verb] = CLICKS[action];
       const target = pointerTarget(tab, args, action);
-      const result = await act(tab, target.frameId, "input.click", { ...target.args, button, count, modifiers: args.modifiers ?? "" }, action);
+      const result = await act(tab, target.frameId, "input.click", { ...target.args, button, count, modifiers: args.modifiers ?? "" }, action, checked);
       await moveCursor(tab.id, target.frameId, result.point);
       let text = `${verb} ${target.label}`;
       // Page script that runs during the click can make the content script report any number of links.
@@ -97,12 +107,15 @@ export function computerTool({ api, content, capture, sites, confirms, watch = w
       case "wait": {
         const seconds = Number(args.duration);
         if (!(seconds > 0 && seconds <= 30)) throw new Error("wait: duration must be between 0 and 30 seconds");
-        await sleep(seconds * 1000, signal);
-        return `Waited ${seconds} second(s)`;
+        if (!checked.any || !checks) {
+          await sleep(seconds * 1000, signal);
+          return `Waited ${seconds} second(s)`;
+        }
+        return waitForCheck(tab, seconds, signal, checked);
       }
       case "hover": {
         const target = pointerTarget(tab, args, action);
-        const result = await act(tab, target.frameId, "input.hover", target.args, action);
+        const result = await act(tab, target.frameId, "input.hover", target.args, action, checked);
         await moveCursor(tab.id, target.frameId, result.point);
         await sleep(HOVER_SETTLE_MS, signal);
         return `Hovered ${target.label}`;
@@ -112,14 +125,14 @@ export function computerTool({ api, content, capture, sites, confirms, watch = w
         if (!direction) throw new Error('scroll: scroll_direction must be "up", "down", "left" or "right"');
         const amount = clampInt(args.scroll_amount, 1, 10, 3);
         const target = pointerTarget(tab, args, action);
-        await act(tab, target.frameId, "input.scroll", { ...target.args, dx: direction[0] * amount * 100, dy: direction[1] * amount * 100 }, action);
+        await act(tab, target.frameId, "input.scroll", { ...target.args, dx: direction[0] * amount * 100, dy: direction[1] * amount * 100 }, action, checked);
         await sleep(200);
         return [{ type: "text", text: `Scrolled ${args.scroll_direction} by ${amount} ${target.label}` }, ...(await screenshotBlocks(tab, args.scale))];
       }
       case "scroll_to": {
         if (args.ref == null) throw new Error("scroll_to: ref is required");
         const { frameId, ref } = parseRef(args.ref);
-        await act(tab, frameId, "input.scrollTo", { ref }, action);
+        await act(tab, frameId, "input.scrollTo", { ref }, action, checked);
         return `Scrolled ${args.ref} into view`;
       }
       case "left_click_drag": {
@@ -128,19 +141,19 @@ export function computerTool({ api, content, capture, sites, confirms, watch = w
         const [ex, ey] = args.coordinate.map(Number);
         const from = capture.toCss(tab.id, [sx, sy]);
         const to = capture.toCss(tab.id, [ex, ey]);
-        const result = await act(tab, 0, "input.drag", { fromX: from.x, fromY: from.y, toX: to.x, toY: to.y }, action);
+        const result = await act(tab, 0, "input.drag", { fromX: from.x, fromY: from.y, toX: to.x, toY: to.y }, action, checked);
         await moveCursor(tab.id, 0, result.point);
         return `Dragged from (${sx}, ${sy}) to (${ex}, ${ey})`;
       }
       case "type": {
         if (typeof args.text !== "string" || args.text === "") throw new Error("type: text is required");
-        await act(tab, 0, "input.type", { text: args.text }, action);
+        await act(tab, 0, "input.type", { text: args.text }, action, checked);
         return `Typed ${JSON.stringify(args.text)}`;
       }
       case "key": {
         if (typeof args.text !== "string" || !args.text.trim()) throw new Error("key: text is required");
         const repeat = clampInt(args.repeat, 1, 100, 1);
-        const result = await act(tab, 0, "input.keys", { spec: args.text, repeat }, action);
+        const result = await act(tab, 0, "input.keys", { spec: args.text, repeat }, action, checked);
         if (result.reload) {
           await api.tabs.reload(tab.id, { bypassCache: result.reload.bypassCache });
           return `Reloaded the tab${result.reload.bypassCache ? " (bypassing the cache)" : ""}`;
@@ -152,21 +165,38 @@ export function computerTool({ api, content, capture, sites, confirms, watch = w
     }
   }
 
-  async function run({ tab, args, signal }) {
+  // On a tab with a human check, wait looks again once a second and returns as soon as the check is gone.
+  async function waitForCheck(tab, seconds, signal, checked) {
+    const name = checked.whole ?? checked.names.join(", ");
+    const start = Date.now();
+    const end = start + seconds * 1000;
+    while (Date.now() < end) {
+      await sleep(Math.min(RECHECK_MS, end - Date.now()), signal);
+      if (signal?.aborted) break;
+      const current = await api.tabs.get(tab.id).catch(() => null);
+      if (!current) return `The tab closed while waiting for the check (${name}).`;
+      const now = await checks.find(current);
+      await checks.notice(current, now).catch(() => {});
+      if (!now.any) return `The check (${name}) is gone after ${Math.max(1, Math.round((Date.now() - start) / 1000))} s; the page can be used again.`;
+    }
+    return `Waited ${seconds} second(s); the check (${name}) is still there. It is the user's to complete.`;
+  }
+
+  async function run({ tab, args, signal, checked = NOTHING_CHECKED }) {
     if (args.accept_confirm != null && typeof args.accept_confirm !== "boolean") throw new Error("computer: accept_confirm must be true or false");
     if (args.accept_confirm === true) {
       if (!SETTLING.has(args.action)) throw new Error(`computer: accept_confirm works only with clicks, type and key, not ${args.action}`);
-      return confirms.confirmingDuring(tab, () => settle(tab, args, signal));
+      return confirms.confirmingDuring(tab, () => settle(tab, args, signal, checked));
     }
-    return settle(tab, args, signal);
+    return settle(tab, args, signal, checked);
   }
 
-  async function settle(tab, args, signal) {
-    if (!SETTLING.has(args.action)) return perform(tab, args, signal);
+  async function settle(tab, args, signal, checked) {
+    if (!SETTLING.has(args.action)) return perform(tab, args, signal, checked);
     const navigation = watch(api, tab.id, { signal });
     let result;
     try {
-      result = await perform(tab, args, signal);
+      result = await perform(tab, args, signal, checked);
     } catch (err) {
       navigation.stop();
       throw err;

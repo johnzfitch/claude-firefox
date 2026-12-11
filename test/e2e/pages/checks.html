@@ -1,0 +1,56 @@
+<!doctype html><title>Checkout</title>
+<!-- Imitations of human checks inside a page (Phase 5c), with frames served under the providers' host names, which the
+     test profile maps to the fixture server. Built from the frames recorded in Nightly on 2026-12-11
+     (.baseline/probe-checks2.txt): reCAPTCHA's 304x78 checkbox and its challenge frame kept hidden at -9999px, the
+     256x60 badge with size=invisible, and Turnstile's 300x65 frame inside a closed shadow root.
+     ?kind= picks one: checkbox (default), badge, hidden, shadow, answered. ?remove=ms takes the check away after that. -->
+<style>body { font: 14px sans-serif; margin: 20px; } iframe { border: 0; display: block; }</style>
+<form id="form" onsubmit="event.preventDefault(); document.getElementById('sent').textContent = 'sent';">
+  <label>Name <input id="name" name="name"></label>
+  <label>Email <input id="email" name="email"></label>
+  <div id="slot"></div>
+  <button id="submit">Place order</button>
+  <p id="sent"></p>
+</form>
+<script>
+  const params = new URLSearchParams(location.search);
+  const kind = params.get("kind") ?? "checkbox";
+  const at = (host, path) => `http://${host}:${location.port}${path}`;
+  const slot = document.getElementById("slot");
+  const frame = (src, css) => {
+    const el = document.createElement("iframe");
+    el.src = src;
+    el.style.cssText = css;
+    return el;
+  };
+  let check = null;
+  if (kind === "checkbox") {
+    check = frame(at("www.google.com", "/recaptcha/api2/anchor?ar=1&k=key&size=normal"), "width:304px;height:78px");
+    slot.append(check);
+    // The challenge frame, loaded from the start and kept hidden, as reCAPTCHA does.
+    const holder = document.createElement("div");
+    holder.style.cssText = "visibility:hidden;position:absolute;top:-10000px";
+    holder.append(frame(at("www.google.com", "/recaptcha/api2/bframe?k=key"), "width:300px;height:150px"));
+    document.body.append(holder);
+    slot.insertAdjacentHTML("beforeend", '<textarea name="g-recaptcha-response" style="display:none"></textarea>');
+  } else if (kind === "badge") {
+    document.body.append(frame(at("www.google.com", "/recaptcha/api2/anchor?ar=1&k=key&size=invisible"), "position:fixed;right:0;bottom:14px;width:256px;height:60px"));
+  } else if (kind === "hidden") {
+    const holder = document.createElement("div");
+    holder.style.cssText = "visibility:hidden;position:absolute;top:-10000px";
+    holder.append(frame(at("www.google.com", "/recaptcha/api2/bframe?k=key"), "width:300px;height:150px"));
+    document.body.append(holder);
+  } else if (kind === "shadow" || kind === "answered") {
+    const host = document.createElement("div");
+    const root = host.attachShadow({ mode: "closed" });
+    check = frame(at("challenges.cloudflare.com", "/cdn-cgi/challenge-platform/h/b/turnstile/f/av0/rch/x/1x00000000000000000000AA/light/fbE/new/normal"), "width:300px;height:65px");
+    root.append(check);
+    slot.append(host);
+    slot.insertAdjacentHTML("beforeend", '<input type="hidden" name="cf-turnstile-response">');
+    // The test key passes by itself: Turnstile writes its token into the field, and its frame stays.
+    if (kind === "answered") setTimeout(() => { document.getElementsByName("cf-turnstile-response")[0].value = "XXXX.DUMMY.TOKEN.XXXX"; }, 300);
+    check = host;
+  }
+  const remove = Number(params.get("remove"));
+  if (check && remove) setTimeout(() => check.remove(), remove);
+</script>
