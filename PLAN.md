@@ -446,6 +446,10 @@ How it gets built (written 2026-12-10, from the code):
   - **The footer** had `role="contentinfo"` on three loads out of three, and item 5 left it out each time (175 characters). The 2,343-character footer of the first probe had no role: Amazon serves more than one version.
   - **The filter sidebar** (about 2,000 characters, 6%) has no role or label. Its "Filters" skip link has a CSS selector as its `href` (`#s-refinements > div.a-section > div:first-child`), followed by Amazon's script, and it names a 60-character block inside the sidebar, not the sidebar.
   - No rule by id, class name or skip link: each would be a guess about one site, and treating in-page link targets as regions would leave out every section of a page whose table of contents links to them. The sidebar stays, readable.
+  - **Considered and dropped: Firefox's own accessibility tree.**
+    - `accessibility.AOM.enabled` adds an experimental `AccessibleNode` API for pages. Probed with it on (`.baseline/probe-aom.txt`): every element answered `computedRole: "unknown"` and `states: ["defunct"]`. It would also apply to every site in the daily profile.
+    - A WebExtension experiment could read the real tree (from the tab's `<browser>` element in the parent process, through the cache of page trees). Not built: the tree comes from the same markup, so an unmarked div is still no landmark; the experiment's code runs with Firefox's full privileges, and its tree walk would have to be kept inside the tab's document; it turns the accessibility engine on for the whole browser; and such an add-on can't get ordinary signing.
+    - What the tree does better is known and can be copied rule by rule if a page needs it: a `<footer>` inside an `<article>` is not the page's footer, and shadow DOM is read through.
   - Where more could go, if wanted: inside the results each title comes whole and then cut ("…"), and "4.5" comes before "4.5 out of 5 stars". Neither is an exact repeat, so item 4's rule doesn't cover them. That needs its own probe and decision.
 - **Item 1.**
   - Only lines with text are indented, so blank lines inside a piece read whole stay blank and still collapse.
