@@ -233,7 +233,13 @@
   }
 
   // refId reads that element; a frame element's ref reads the frame, or names the frame to read when it is cross-origin.
-  function pageText({ refId = null, framePrefix = "" } = {}) {
+  // A JSON document is read by content/json.js: jsonPaths selects parts of it, and raw asks for its text as it is.
+  function pageText({ refId = null, framePrefix = "", jsonPaths = null, raw = false, maxChars } = {}) {
+    if (!refId) {
+      const json = cf.json.read({ paths: jsonPaths, raw, maxChars });
+      if (json) return { title: document.title, url: document.location.href, tag: "body", text: json.text, json: { mode: json.mode, size: json.size, limit: json.limit, unmatched: json.unmatched ?? [] } };
+    }
+    if (jsonPaths) throw new Error("json_paths reads parts of a JSON document, and this page is not one. Leave json_paths out to read its text.");
     let source;
     let picked = false;
     if (refId) {

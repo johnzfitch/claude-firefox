@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadContent, plain } from "./helpers/dom.js";
 
-const FILES = ["dom.js", "tree.js", "form.js", "text.js"];
+const FILES = ["dom.js", "tree.js", "form.js", "json.js", "text.js"];
 const refByName = (w, name) => {
   const node = w.__cf.tree.build().nodes.find((n) => n.name === name && n.role !== "label");
   assert.ok(node, `no control named ${name}`);

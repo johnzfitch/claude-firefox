@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadContent } from "./helpers/dom.js";
 
-const text = () => loadContent("", ["text.js"]).__cf.text;
+const text = () => loadContent("", ["json.js", "text.js"]).__cf.text;
 
 test("the walk's items become text as innerText assembles it: the largest break of a run, none at the ends", () => {
   const { assemble } = text();
@@ -24,7 +24,7 @@ test("page text is normalized as before: spaces collapsed, at most one blank lin
 test("the walk reads block by block: paragraphs in a div come apart even where innerText has no layout", () => {
   // The test DOM's innerText is the text content, with no line breaks, so only the walk can put these on separate lines.
   const w = loadContent(`<div><p>First paragraph</p><p>Second</p><div>Third<br>Fourth</div><span>inline</span> <b>run</b></div>
-    <div style="display:none"><p>Gone</p></div><div style="display:contents"><p>Contents</p></div>`, ["text.js"]);
+    <div style="display:none"><p>Gone</p></div><div style="display:contents"><p>Contents</p></div>`, ["json.js", "text.js"]);
   // A <p> takes a blank line on each side. The div with text of its own is read whole, through the stub, so its <br> is lost.
   assert.equal(w.__cf.text.pageText().text, "First paragraph\n\nSecond\n\nThirdFourth\ninline run\n\nContents");
 });
@@ -38,7 +38,7 @@ test("text with a level is indented two spaces a line, from wherever its lines s
   assert.equal(normalize(assemble([{ text: "a", level: 1 }, " ", { text: "b", level: 1 }])), "  a b");
 });
 
-const read = (html) => loadContent(html, ["tree.js", "text.js"]).__cf.text.pageText();
+const read = (html) => loadContent(html, ["tree.js", "json.js", "text.js"]).__cf.text.pageText();
 
 test("blockquotes and nested articles are indented, and nesting is kept within eight levels", () => {
   const page = read(`<main><p>Top</p><blockquote><p>Quoted</p><blockquote><p>Deeper</p></blockquote></blockquote>

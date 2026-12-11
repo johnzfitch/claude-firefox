@@ -18,7 +18,10 @@ export function createContent(api, { timeoutMs = 25_000 } = {}) {
         await inject(tabId, frameId);
       } catch {
         const tab = await api.tabs.get(tabId);
-        throw new Error(`Cannot access this page (${tab.url}): Firefox does not allow extensions here.`);
+        // A JSON address opened before the tab joined the session shows Firefox's JSON viewer, which no add-on may read.
+        // From here it can't be told apart from other pages Firefox keeps add-ons out of, so the advice is conditional.
+        const json = /^https?:/i.test(tab.url ?? "") ? " If this address returns JSON, it was opened before the tab joined this session: navigate to the same address again, and it will read as text." : "";
+        throw new Error(`Cannot access this page (${tab.url}): Firefox does not allow extensions here.${json}`);
       }
       response = await send();
     }

@@ -9,6 +9,7 @@ import { PANEL_PAGE } from "../../extension/background/panel.js";
 import { REFUSED_TITLE, SITES_PAGE } from "../../extension/background/sites.js";
 import { TOOLS } from "../../host/src/tools.js";
 import { imagesOf, startHarness, textOf } from "./harness.js";
+import { BIG_ID } from "./fixtures.js";
 
 let h;
 before(async () => { h = await startHarness(); }, { timeout: 180_000 });
@@ -496,6 +497,14 @@ describe("console and network", () => {
       assert.equal(await h.bidi.evaluate(await h.bidi.contextOf("api/ping?json-in"), "document.contentType"), "text/plain");
       await h.bidi.send("browsingContext.navigate", { context, url: `${h.fixtures.a}/api/ping?json-out`, wait: "complete" });
       assert.equal(await h.bidi.evaluate(context, "document.contentType"), "application/json");
+      // JSON Lines: Firefox opens its viewer for these types too, so they get the same change. Each line is a document
+      // of its own, so the page reads as text, not as one JSON document.
+      for (const type of ["application/x-ndjson", "application/jsonl"]) {
+        await h.call("navigate", { tabId, url: `${h.fixtures.a}/api/lines?type=${encodeURIComponent(type)}` });
+        assert.equal(textOf(await h.call("get_page_text", { tabId })).split("---\n")[1], '{"n":1}\n{"n":2}', type);
+      }
+      await h.bidi.send("browsingContext.navigate", { context, url: `${h.fixtures.a}/api/lines?type=application%2Fjsonl`, wait: "complete" });
+      assert.equal(await h.bidi.evaluate(context, "document.contentType"), "application/jsonl");
     } finally {
       await h.bidi.send("browsingContext.close", { context }).catch(() => {});
       await h.call("tabs_close", { tabId });
@@ -1001,6 +1010,38 @@ describe("page text", () => {
     assert.match(left[1], /^navigation ref_\d+ \(\d+ characters\), navigation ref_\d+ \(\d+ characters\), navigation ref_\d+ \(\d+ characters\)$/);
     const ref = /navigation (ref_\d+)/.exec(left[1])[1];
     assert.match(await pageText(tabId, { ref_id: ref }), /---\nSkip to Main content Filters Keyboard shortcuts$/);
+    await h.call("tabs_close", { tabId });
+  });
+
+  test("a long JSON document comes back as an outline, json_paths reads parts of it, and max_chars gives the raw text", async () => {
+    const tabId = await openTab("/api/feed");
+    const outline = await pageText(tabId);
+    assert.match(outline, /^Title: [^\n]*\nURL: [^\n]*\/api\/feed\nSource: JSON document, 66,255 characters, outlined\n---\nThis JSON document has 66,255 characters, so it is shown as an outline/);
+    for (const line of ["products: array of 20 objects", "products[].handle: string", "products[].variants: array of 4 objects", "products[].variants[].available: boolean", "products[].images[].src: string"]) {
+      assert.ok(outline.split("\n").includes(line), `${line}\n${outline}`);
+    }
+    assert.ok(outline.length < 3000, String(outline.length));
+    // The outline's own example works as it stands.
+    const example = JSON.parse(/for example (\[.*?\]): keys joined/.exec(outline)[1]);
+    assert.match(await pageText(tabId, { json_paths: example }), /---\n\{"products":\[\n\{"id":7000000001111,"title":"Mesh Short 1"\},\n/);
+    // The selection the plan measured in the shell, and an id too large for a JavaScript number, digit for digit.
+    const chosen = await pageText(tabId, { json_paths: ["products[].handle", "products[].tags", "products[].variants[].available", "products[].id", "nope[]"] });
+    assert.match(chosen, /\nSource: JSON document, 66,255 characters, the parts chosen by json_paths\n---\n\{"products":\[\n\{"id":7000000001111,"handle":"mesh-short-1","tags":\["color-1","new","mesh","drop-1"\],"variants":\[\{"available":true\},\{"available":true\},\{"available":false\},\{"available":true\}\]\},\n/);
+    assert.ok(chosen.includes(`{"id":${BIG_ID},"handle":"mesh-short-5"`), chosen.slice(0, 1500));
+    assert.match(chosen, /\n\]\}\n\nNothing matched "nope\[\]"\. An array needs \[\] or \[3\] after its key; get_page_text without json_paths outlines the keys\.$/);
+    assert.ok(chosen.length < 4000, String(chosen.length));
+    // The raw text, as before.
+    const raw = await pageText(tabId, { max_chars: 200_000 });
+    assert.equal(raw.split("\n---\n")[1].length, 66_255);
+    assert.equal(JSON.parse(raw.split("\n---\n")[1].replace(BIG_ID, "0")).products.length, 20);
+    // Mistakes are named.
+    const bad = await h.call("get_page_text", { tabId, json_paths: ["products[.handle"] });
+    assert.equal(bad.isError, true);
+    assert.match(textOf(bad), /json_paths: "products\[\.handle" is not a path\. Write keys joined by dots/);
+    await h.call("navigate", { tabId, url: `${h.fixtures.a}/basic.html` });
+    const html = await h.call("get_page_text", { tabId, json_paths: ["a"] });
+    assert.equal(html.isError, true);
+    assert.match(textOf(html), /json_paths reads parts of a JSON document, and this page is not one\. Leave json_paths out to read its text\./);
     await h.call("tabs_close", { tabId });
   });
 

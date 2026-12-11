@@ -29,9 +29,38 @@ async function expandFrames(content, tabId, nodes, options) {
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const count = (n) => n.toLocaleString("en-US");
+
+const MAX_PATHS = 20;
+const MAX_PATH_CHARS = 200;
+// get_page_text's json_paths, checked here as well as in the bridge's schema, which another client could skip.
+function checkedPaths(args) {
+  const paths = args.json_paths;
+  if (paths == null) return null;
+  if (!Array.isArray(paths) || !paths.length || paths.length > MAX_PATHS || paths.some((path) => typeof path !== "string" || !path || path.length > MAX_PATH_CHARS)) {
+    throw new Error(`get_page_text: json_paths takes 1 to ${MAX_PATHS} paths of at most ${MAX_PATH_CHARS} characters each, such as ["products[].handle"].`);
+  }
+  if (args.ref_id) throw new Error("get_page_text: json_paths reads parts of a whole JSON document, so it can't be used with ref_id.");
+  return paths;
+}
+
+// A JSON document: whole, as an outline, or the parts json_paths chose. What didn't match is said after any cut.
+function formatJsonText(page, maxChars) {
+  const { mode, size, limit, unmatched } = page.json;
+  const head = (what) => `Title: ${page.title}\nURL: ${page.url}\nSource: JSON document, ${count(size)} character${size === 1 ? "" : "s"}${what}\n---\n`;
+  if (mode === "large") {
+    return `${head("")}${page.text}\n[The document is over ${count(limit)} characters, too long to outline or to select from. This is its first ${count(page.text.length)}; a larger max_chars returns more.]`;
+  }
+  if (mode === "outline") return `${head(", outlined")}${page.text}`;
+  if (mode === "whole") return `${head("")}${truncateAtLine(page.text, maxChars, "Pass a larger max_chars, or json_paths to read parts of it.")}`;
+  const missed = unmatched.length ? `\n\nNothing matched ${unmatched.map((path) => JSON.stringify(path)).join(", ")}. An array needs [] or [3] after its key; get_page_text without json_paths outlines the keys.` : "";
+  const body = page.text ? truncateAtLine(page.text, maxChars, "Pass a larger max_chars, or fewer or narrower json_paths.") : "(nothing selected)";
+  return `${head(", the parts chosen by json_paths")}${body}${missed}`;
+}
 
 // Every part of the page the text leaves out is named, with a way to read it (Phase 5b rule).
 export function formatPageText(page, maxChars) {
+  if (page.json) return formatJsonText(page, maxChars);
   const notes = [];
   if (page.leftOut?.length) {
     const parts = page.leftOut.map(({ kind, ref, length }) => `${kind} ${ref} (${plural(length, "character")})`).join(", ");
@@ -74,10 +103,14 @@ export function pageTools({ api, content }) {
       tabScoped: true,
       async run({ tab, args }) {
         const target = args.ref_id ? parseRef(args.ref_id) : { frameId: 0, ref: null };
-        let page = await content.call(tab.id, target.frameId, "text.pageText", { refId: target.ref, framePrefix: prefixFor(target.frameId) });
+        const jsonPaths = checkedPaths(args);
+        const maxChars = args.max_chars ?? 50_000;
+        // A JSON document comes back as an outline unless the call asks for parts of it (json_paths) or for its text
+        // as it is, which a call with max_chars does.
+        let page = await content.call(tab.id, target.frameId, "text.pageText", { refId: target.ref, framePrefix: prefixFor(target.frameId), jsonPaths, raw: args.max_chars != null, maxChars });
         // The ref of a cross-origin frame's element reads that frame.
         if (page.frameId != null) page = await content.call(tab.id, page.frameId, "text.pageText", { framePrefix: prefixFor(page.frameId) });
-        return formatPageText(page, args.max_chars ?? 50_000);
+        return formatPageText(page, maxChars);
       },
     },
     form_input: {

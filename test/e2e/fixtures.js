@@ -6,6 +6,49 @@ import { fileURLToPath } from "node:url";
 const PAGES = fileURLToPath(new URL("./pages/", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".txt": "text/plain" };
 
+// A product feed modelled on a Shopify store's /products.json read on 2026-12-09: 20 products, each with a long HTML
+// description, tags, variants and images. One id is larger than a JavaScript number holds exactly.
+export const BIG_ID = "90071992547409931";
+function feed() {
+  const sizes = ["S", "M", "L", "XL"];
+  const products = [];
+  for (let i = 1; i <= 20; i++) {
+    const id = 7000000000000 + i * 1111;
+    products.push({
+      id,
+      title: `Mesh Short ${i}`,
+      handle: `mesh-short-${i}`,
+      body_html: `<p>${"Lightweight mesh short with an elastic waistband, side pockets and an embroidered logo. ".repeat(12)}</p><ul><li>Style ${i}</li><li>100% polyester</li></ul>`,
+      published_at: `2026-11-${String(i).padStart(2, "0")}T10:00:00-05:00`,
+      vendor: "Example Store",
+      product_type: i % 3 ? "Shorts" : "Tops",
+      tags: [`color-${i % 5}`, i % 2 ? "new" : "restock", "mesh", `drop-${Math.ceil(i / 5)}`],
+      variants: sizes.map((size, v) => ({
+        id: 41000000000000 + i * 100 + v,
+        title: size,
+        option1: size,
+        sku: `MS-${i}-${size}`,
+        requires_shipping: true,
+        taxable: true,
+        featured_image: null,
+        available: (i + v) % 3 !== 0,
+        price: `${60 + i}.00`,
+        grams: 250,
+        compare_at_price: null,
+        position: v + 1,
+        product_id: id,
+        created_at: `2026-11-${String(i).padStart(2, "0")}T09:00:00-05:00`,
+        updated_at: "2026-12-09T08:00:00-05:00",
+      })),
+      images: [1, 2, 3].map((n) => ({ id: 30000000000000 + i * 10 + n, position: n, product_id: id, src: `https://cdn.example.test/s/files/1/0001/products/mesh-short-${i}-${n}_1024x1024.jpg?v=17000000${i}${n}`, width: 2000, height: 2000, variant_ids: [] })),
+      options: [{ name: "Size", position: 1, values: sizes }],
+    });
+  }
+  products[4].id = "BIG_ID";
+  return JSON.stringify({ products }).replace('"BIG_ID"', BIG_ID);
+}
+const FEED = feed();
+
 // Every request either server received, as "host path?query", so a test can show a request was never sent.
 const received = [];
 
@@ -20,6 +63,17 @@ function handler(req, res) {
   if (url.pathname === "/api/ping") {
     res.writeHead(200, { "content-type": "application/json" });
     res.end('{"pong":true}');
+    return;
+  }
+  if (url.pathname === "/api/feed") {
+    res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+    res.end(FEED);
+    return;
+  }
+  if (url.pathname === "/api/lines") {
+    // JSON Lines, under whichever type the test asks for.
+    res.writeHead(200, { "content-type": url.searchParams.get("type") ?? "application/jsonl" });
+    res.end('{"n":1}\n{"n":2}\n');
     return;
   }
   if (url.pathname === "/api/export") {

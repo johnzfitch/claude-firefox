@@ -463,15 +463,40 @@ How it gets built (written 2026-12-10, from the code):
 - **CI.** The step-zero commit's run failed once on Windows in the site-list test: clicking "Same tab link" answered "Clicked ref_2" without the blocked-load note. It passed before and after, and locally; the same race happened once in Phase 5. **Open:** the click can return before the blocked request is reported; look at how `computer` waits for the site filter's note.
 - **The step-zero check** still compares with one `innerText` read on every fixture, now with the indentation taken out and, on pages with no main element, the navigation, sidebars and footers hidden while it reads. `reddit.html`, `amazon.html` and `shop.html` are left out of it, since they exist to show the differences.
 
+**Group 3 built (2026-12-10): item 7 and the three open JSON points.** The fixture server has a feed modelled on a Shopify `/products.json` (`/api/feed`: 20 products, 66,255 characters, one id above 2^53) and JSON Lines under any type (`/api/lines`). Measured with `.baseline/measure-json.test.js` and `measure-feed-live.test.js`.
+
+| `get_page_text` | fixture feed, before | fixture feed, after | live feed (ericemanuel.com, 20 products) |
+|---|---|---|---|
+| no arguments | 50,205 characters, the text cut at 50,000 | 2,406, the outline | 2,633, about 660 tokens |
+| `max_chars` 200,000 or more | 66,327, the raw text | 66,345, the raw text | 81,994, about 20,500 tokens |
+| `json_paths` for `handle`, `tags` and `variants[].available` | 50,205 (argument ignored) | 3,354 | 5,002, about 1,250 tokens |
+
+- **Built as the plan's details say**, in `content/json.js` (pure functions over the parsed value; unit tests in `test/unit/json.test.js`), with these additions:
+  - **Three levels of keys, not two.** Two levels never reach `products[].variants[].available`, the plan's own example. Each line is the path that selects it (`products[].variants[].available: boolean`), so the outline teaches the syntax. At most 30 keys a level and 80 lines, so an object keyed by thousands of ids stays short.
+  - **The sample item is shortened** (strings to 40 characters, arrays to their first item) before the cut at 500, so that it reaches past a long description.
+  - **Numbers come back as written.** `JSON.parse` rounds an id above 2^53, and Claude would act on a wrong id. The parser keeps the source text of any number JavaScript would write differently (`JSON.parse`'s source access and `JSON.rawJSON`, in Firefox since 135; the add-on needs 140). The fixture's large id is checked digit for digit end to end.
+  - **The raw text is the document's own text**, not the page walk's, which collapsed runs of spaces inside strings.
+  - **A short JSON document is never "No text content found"** (`{"a":1}` was, being under 10 characters).
+- **Selection rules settled.**
+  - Only a plain object's own keys and an array's items match (`list.length` and `obj.constructor` match nothing). Results are built without a prototype, so a key named `__proto__` is kept and nothing is polluted.
+  - Items read with `[]` keep their places: one without the chosen keys comes back as `{}`. With `[3]` alone only the chosen items are listed. `[]` and `[3]` on one array combine.
+  - A part taken whole wins over narrower paths under it, and those count as matched.
+  - The first array on each branch is written one item to a line; everything inside an item is compact.
+  - A path that matched nothing is named after any cut, with the hint that an array needs `[]`.
+- **Errors.** A path that isn't one, `json_paths` on a page that isn't JSON, `json_paths` with `ref_id`, and more than 20 paths or 200 characters (checked in the add-on as well as in the bridge's schema) each get their own message.
+- **Live.** Supreme's feed answered the test browser "Access denied", so only Eric Emanuel's was measured. The plan's shell figure of about 1.5k tokens is met: about 1,250.
+- **JSON Lines stays text.** Each line is its own document, so the page doesn't parse as one and comes back as its lines. Outlining it line by line is not built; nothing has needed it.
+
 **JSON pages with Firefox's JSON viewer on**
 
 - **Done 2026-12-09** (`extension/background/jsontext.js`, commit `c7ddbd9`). The viewer is a page no add-on may run in ("Firefox does not allow extensions here"). In Claude's tabs only, a top-level JSON response's `Content-Type` (`application/json`, `text/json`, `+json`) becomes `text/plain` in a blocking `webRequest.onHeadersReceived` listener, scoped by `owners.sessionOf`. The viewer never starts there, and the user's own tabs keep it. It is the tab's own request, so cookies, containers and the site list are unchanged and nothing is fetched twice. Responses sent as downloads are left alone.
   - Before the change, a session tab on a JSON fixture got the viewer and the add-on was refused. After it, the tab is `text/plain` and `get_page_text` returns the JSON, while a normal tab keeps `application/json` and the viewer. An end-to-end test and unit tests cover the types, charsets, downloads and tabs outside sessions.
   - A background `fetch` was considered and dropped: the site filter doesn't cover it, a redirect could reach a listed site, it uses the default cookie store whatever the tab's container, and it sends a second request.
+- **Settled 2026-12-10 (group 3):**
+  - **JSON Lines.** Checked in Nightly (`.baseline/probe-jsonl.txt`, `probe-jsonl2.txt`): the viewer opens for `application/jsonl`, `application/x-ndjson`, `application/jsonlines` and `text/jsonl`, and a session tab showing it could not be read. Those four are now changed to `text/plain` like JSON. Other spellings tried (`application/ndjson`, `application/x-jsonlines`, `application/json-seq`, `text/x-ndjson` and more) are downloaded or shown as text by Firefox, so they are left alone.
+  - **Normal tabs.** The listener is a plain function: a response that isn't JSON, or isn't in a tab, is answered at once with no promise and no look at whose tab it is. A unit test checks the answer is not a promise.
+  - **A tab moved into the session while it shows the viewer.** The add-on can't tell the viewer from any other page Firefox keeps it out of, so the error for an http or https address now ends: "If this address returns JSON, it was opened before the tab joined this session: navigate to the same address again, and it will read as text."
 - **Still open on it:**
-  - **JSON Lines.** Firefox's documentation says the viewer also handles JSON Lines (`application/jsonl`, `application/x-ndjson` and similar). The listener leaves those types alone. Check in Nightly whether the viewer starts for them, and add them if so.
-  - **A tidy-up for normal tabs.** The listener is an `async` function, so it answers every top-level load in every tab with a promise. Firefox consults a blocking listener on every such load either way, so this is small. Return at once when the response isn't JSON, as the site filter does when it has nothing to refuse; no difference has been measured.
-  - **A tab moved into the session while it shows the viewer** stays unreadable until it is reloaded. The error should say so.
   - **JSON in a frame** is not covered; only top-level loads are changed. Leave it unless a real page needs it.
 
 Measured on Amazon: searching, choosing among 52 listings and changing the cart took about 20k tokens of tool output. These fixes should cut that by about a third; that figure is an estimate until measured.

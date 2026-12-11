@@ -73,3 +73,37 @@ test("get_page_text reads a ref in the frame it names, and a cross-origin frame 
   await tools.get_page_text.run({ tab: { id: 1 }, args: { ref_id: "ref_4" } });
   assert.deepEqual(calls.map(([frameId, , args]) => [frameId, args.refId ?? null]), [[0, "ref_4"], [7, null]]);
 });
+
+test("a JSON document's result says what it is: whole, outlined, or the parts chosen, with what didn't match after any cut", async () => {
+  const { formatPageText } = await import("../../extension/background/tools/page.js");
+  const page = { title: "", url: "https://x.test/feed.json", tag: "body" };
+  const head = "Title: \nURL: https://x.test/feed.json\nSource: JSON document, ";
+  assert.equal(formatPageText({ ...page, text: '{"a":1}', json: { mode: "whole", size: 7, unmatched: [] } }, 50_000), `${head}7 characters\n---\n{"a":1}`);
+  assert.equal(formatPageText({ ...page, text: "1", json: { mode: "whole", size: 1, unmatched: [] } }, 50_000), `${head}1 character\n---\n1`);
+  assert.equal(formatPageText({ ...page, text: "the outline", json: { mode: "outline", size: 66_255, unmatched: [] } }, 50_000), `${head}66,255 characters, outlined\n---\nthe outline`);
+  const lines = `[\n${Array.from({ length: 30 }, (unused, i) => `{"n":${i}}`).join(",\n")}\n]`;
+  const cut = formatPageText({ ...page, text: lines, json: { mode: "selection", size: 900, unmatched: ["a.b", "c[]"] } }, 100);
+  assert.match(cut, /^Title: \nURL: [^\n]+\nSource: JSON document, 900 characters, the parts chosen by json_paths\n---\n\[\n\{"n":0\},/);
+  assert.match(cut, /\n\[output truncated at \d+ of \d+ characters\. Pass a larger max_chars, or fewer or narrower json_paths\.\]\n\nNothing matched "a\.b", "c\[\]"\. An array needs \[\] or \[3\] after its key; get_page_text without json_paths outlines the keys\.$/);
+  assert.match(formatPageText({ ...page, text: "", json: { mode: "selection", size: 900, unmatched: ["zzz"] } }, 50_000), /---\n\(nothing selected\)\n\nNothing matched "zzz"\./);
+  assert.match(formatPageText({ ...page, text: "[1,2", json: { mode: "large", size: 6_000_000, limit: 5_000_000, unmatched: [] } }, 50_000),
+    /---\n\[1,2\n\[The document is over 5,000,000 characters, too long to outline or to select from\. This is its first 4; a larger max_chars returns more\.\]$/);
+});
+
+test("get_page_text checks json_paths itself, and asks for the raw text only when max_chars is given", async () => {
+  const calls = [];
+  const content = { call: async (tabId, frameId, op, args) => {
+    calls.push(args);
+    return { title: "", url: "https://x.test/", tag: "body", text: "{}", json: { mode: "whole", size: 2, unmatched: [] } };
+  } };
+  const run = (args) => pageTools({ api: {}, content }).get_page_text.run({ tab: { id: 1 }, args });
+  await run({});
+  await run({ max_chars: 500 });
+  await run({ json_paths: ["a[].b"] });
+  assert.deepEqual(calls.map(({ jsonPaths, raw, maxChars }) => [jsonPaths, raw, maxChars]), [[null, false, 50_000], [null, true, 500], [["a[].b"], false, 50_000]]);
+  for (const bad of ["a", [], [""], [5], ["x".repeat(201)], Array.from({ length: 21 }, () => "a")]) {
+    await assert.rejects(run({ json_paths: bad }), /json_paths takes 1 to 20 paths of at most 200 characters each/);
+  }
+  await assert.rejects(run({ json_paths: ["a"], ref_id: "ref_1" }), /can't be used with ref_id/);
+  assert.equal(calls.length, 3);
+});
