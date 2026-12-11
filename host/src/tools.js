@@ -96,8 +96,8 @@ export const TOOLS = [
   },
   {
     name: "get_page_text",
-    description: "Return the page's readable text, preferring the main article or content element. Good for reading long pages without screenshots. Limited to max_chars (default 50000) with a truncation note.",
-    inputSchema: { type: "object", properties: { tabId, max_chars: { type: "integer", minimum: 100 } }, required: ["tabId"] },
+    description: "Return the page's readable text, preferring the main article or content element. Good for reading long pages without screenshots. Nested replies and list items are indented two spaces per level; a row of three or more short links with no text between, such as a comment's action links, shows as [N links]; text written twice for screen readers comes once. On a page with no main element, navigation, sidebars and footers are left out and named with their refs at the end. Pass ref_id, a ref from find or read_page, to read only that element, or a frame element's ref to read that frame. Limited to max_chars (default 50000) with a truncation note.",
+    inputSchema: { type: "object", properties: { tabId, ref_id: { type: "string", description: "Read only this element (a ref from find or read_page); a frame element's ref reads that frame." }, max_chars: { type: "integer", minimum: 100 } }, required: ["tabId"] },
   },
   {
     name: "read_console_messages",

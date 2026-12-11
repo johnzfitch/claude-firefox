@@ -83,7 +83,8 @@ test("the domain guard stops input when the page host changed", () => {
 test("page text prefers the longest matching content element", () => {
   const w = loadContent(`<nav>Site navigation</nav><article>Short</article><article>The   much longer
     article text</article><footer>Footer</footer>`, FILES);
-  assert.deepEqual(plain(w.__cf.text.pageText()), { title: "Test", url: "https://example.test/page", tag: "article", text: "The much longer\narticle text" });
+  const { title, url, tag, text, leftOut } = plain(w.__cf.text.pageText());
+  assert.deepEqual({ title, url, tag, text, leftOut }, { title: "Test", url: "https://example.test/page", tag: "article", text: "The much longer\narticle text", leftOut: [] });
 });
 
 test("page text falls back to the body", () => {

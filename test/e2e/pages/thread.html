@@ -1,0 +1,19 @@
+<!doctype html><title>New Reddit thread</title>
+<!-- Modelled on a www.reddit.com comment thread read on 2026-12-10: each comment is a custom element holding an open
+     <details role="article">, and its replies sit in a div inside it. Item 1 of Phase 5b. -->
+<main id="main-content">
+  <h1>What's a phrase people say in meetings that drives you up the wall?</h1>
+  <section id="comments"></section>
+</main>
+<script>
+  function comment(n, depth, replies = []) {
+    const el = document.createElement("thread-comment");
+    el.setAttribute("depth", depth);
+    el.innerHTML = `<details open role="article"><summary><span>user${n}</span> <span>•</span> <span>${n}h ago</span></summary>`
+      + `<div class="body"><p>Reply number ${n}, at depth ${depth}.</p><div><button>Reply</button> <button>Share</button></div></div>`
+      + `<div class="children"></div></details>`;
+    el.querySelector(".children").append(...replies);
+    return el;
+  }
+  document.getElementById("comments").append(comment(1, 0, [comment(2, 1, [comment(3, 2)]), comment(4, 1)]), comment(5, 0));
+</script>

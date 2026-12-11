@@ -28,6 +28,25 @@ async function expandFrames(content, tabId, nodes, options) {
   return out;
 }
 
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// Every part of the page the text leaves out is named, with a way to read it (Phase 5b rule).
+export function formatPageText(page, maxChars) {
+  const notes = [];
+  if (page.leftOut?.length) {
+    const parts = page.leftOut.map(({ kind, ref, length }) => `${kind} ${ref} (${plural(length, "character")})`).join(", ");
+    notes.push(`Left out, as the page has no main element: ${parts}. get_page_text with one of these refs as ref_id reads it.`);
+  }
+  if (page.frames) notes.push(`The page has ${plural(page.frames, "frame")}, whose text isn't included: read_page lists them, and get_page_text with a frame's ref as ref_id reads one.`);
+  const tail = notes.length ? `\n\n${notes.join("\n")}` : "";
+  if (page.text.length < 10) {
+    const has = page.links || page.images ? ` It has ${plural(page.links ?? 0, "link")} and ${plural(page.images ?? 0, "image")}: find or read_page lists them, and a screenshot shows them.` : "";
+    return `No text content found. The page may consist mostly of images, video or canvas.${has}${tail}`;
+  }
+  const text = truncateAtLine(page.text, maxChars, "Pass a larger max_chars, or use get_page_text with a ref_id to read a smaller part.");
+  return `Title: ${page.title}\nURL: ${page.url}\nSource element: <${page.tag}>\n---\n${text}${tail}`;
+}
+
 export function pageTools({ api, content }) {
   return {
     read_page: {
@@ -54,10 +73,11 @@ export function pageTools({ api, content }) {
     get_page_text: {
       tabScoped: true,
       async run({ tab, args }) {
-        const page = await content.call(tab.id, 0, "text.pageText");
-        if (page.text.length < 10) return "No text content found. The page may consist mostly of images, video or canvas.";
-        const text = truncateAtLine(page.text, args.max_chars ?? 50_000, "Pass a larger max_chars, or use read_page with a ref_id to focus on a smaller section.");
-        return `Title: ${page.title}\nURL: ${page.url}\nSource element: <${page.tag}>\n---\n${text}`;
+        const target = args.ref_id ? parseRef(args.ref_id) : { frameId: 0, ref: null };
+        let page = await content.call(tab.id, target.frameId, "text.pageText", { refId: target.ref, framePrefix: prefixFor(target.frameId) });
+        // The ref of a cross-origin frame's element reads that frame.
+        if (page.frameId != null) page = await content.call(tab.id, page.frameId, "text.pageText", { framePrefix: prefixFor(page.frameId) });
+        return formatPageText(page, args.max_chars ?? 50_000);
       },
     },
     form_input: {

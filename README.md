@@ -57,7 +57,7 @@ Claude Code ──▶ claude-firefox mcp ──socket or pipe──▶ native ho
 | `computer` | Click, type, press keys, scroll, hover, drag, take screenshots, zoom, wait |
 | `read_page`, `find` | Accessibility-tree outline with `ref_N` ids, and keyword search over it. Elements that aren't shown are marked `(hidden)`, and `find` lists them last. A radio or checkbox hidden behind its label counts as shown. Long links are shortened unless `read_page` is given a `ref_id`. |
 | `form_input`, `file_upload` | Set form fields by ref, and attach local files to file inputs |
-| `get_page_text` | Readable text of the page's main content |
+| `get_page_text` | Readable text of the page's main content, with replies indented and rows of short links folded. `ref_id` reads one element or one frame; on a page with no main element, navigation, sidebars and footers are named rather than printed |
 | `read_console_messages`, `read_network_requests` | Console output and HTTP requests since the page's origin loaded |
 | `resize_window` | Resize the session window |
 | `browser_batch` | Run several of these tools in one call |

@@ -426,6 +426,30 @@ How it gets built (written 2026-12-10, from the code):
 - **Cost.** On `find.html?big` (21,529 characters) it takes about 50 ms, against about 10 ms for one read.
 - **Also:** `read_page` now says when the page has no size yet (viewport 0x0), instead of only "(no elements matched)". Group 1's tests met this just after a page loaded.
 
+**Group 2 built (2026-12-10): items 1 to 6 and the frames line.** Fixtures modelled on pages read that day: `reddit.html` (old Reddit's nested `div.thing` comments, each with its row of action links), `thread.html` (new Reddit: a custom element holding an open `<details role="article">` per comment), `amazon.html` (no `<main>`, header parts with `role=navigation`, a filter sidebar and footer that are plain divs, prices written twice, "Test: …" probes) and `shop.html` (24 image links, no text). Measured with `.baseline/measure-text.test.js`; output in `.baseline/measure-text-before.txt` and `-after.txt`.
+
+| `get_page_text` on the fixture | before (step zero) | after |
+|---|---|---|
+| `reddit.html`, items 1 and 2 | 4,060 characters, flat, 30 `permalinkembedsave…` rows | 3,542, nested, each row `[5 links]` or `[6 links]` |
+| `amazon.html`, items 4 and 5 | 5,414, each price twice, 5 "Test:" lines, the header printed | 4,985, each price once, no "Test:" lines, the 3 navigation parts named with refs |
+| `shop.html`, item 6 | 78, "No text content found" | 168, also "It has 25 links and 25 images" |
+| `frames.html`, frames line | 124, the frame not mentioned | 254, ends with the frames line |
+| time on `find.html?big` | about 50 ms | 51 to 70 ms |
+
+- **Live, 2026-12-10** (`.baseline/measure-live-after.txt`). Old Reddit now asks for an account ("Log in to use old Reddit"), so the thread was read on www.reddit.com.
+  - **Reddit thread:** the text is the same as one `innerText` read (diffed), plus indentation on 42 lines and the frames line: about 1,100 tokens before, 1,250 after. New Reddit's action row is buttons, not links, so item 2 saves nothing there; the gain is that who answers whom is now shown.
+  - **Amazon search:** 31,318 characters before (about 7,800 tokens), 29,183 after (about 7,300), notes and header included. Each price comes once, the probes are gone, the four navigation parts (1,743 characters) are named.
+- **Item 5 falls short on Amazon.** Its filter sidebar (about 2,000 characters) and footer (about 2,300) are plain divs with no landmark role, so the rule as written keeps them. The plan expected about a third of the text to go; about 7% went. A rule by id or class name (`navFooter`, `s-refinements`) would be a guess about one site. **Open: decide whether to add one.**
+- **Item 1.**
+  - Levels come from nested list items, blockquotes, `article` and the roles `article` and `comment`, and from containers repeated inside each other.
+  - The repeat rule first counted divs sharing two classes with a containing div that had a same-class sibling. On live Amazon it indented 479 lines of delivery rows (`a-row a-size-base` inside `a-row a-size-base`). It now also needs the same kinds of child (tag and first class) as the containing one, at least three kinds: old Reddit's comments pass, Amazon's rows don't. A unit test covers both.
+  - New Reddit's comments sit in custom elements left at the default `display: inline`, so the walk read each top-level comment with its replies as one piece. An inline element with no text of its own that wraps blocks now counts as holding blocks, which matches how `innerText` breaks lines. `thread.html` checks it.
+- **Item 2** folds a row of three or more links of at most 30 characters with nothing else in it. The element asked for is never folded itself, so `ref_id` on a nav shows its links.
+- **Item 3.** `ref_id` takes refs from `find` and `read_page`, including frame-prefixed ones. A same-origin frame element's ref reads its document; a cross-origin one's is passed to that frame.
+- **Item 4.** An `aria-hidden="true"` element is left out when a sibling has the same text (spaces ignored), or when its box lies wholly above or left of the page. The "Test: …" lines are Amazon's own: aria-hidden boxes 1px wide at -9999px with opacity 0.01. An element with no box (`display: contents`) is never taken for off the page. Found once per read, as is the repeat rule's child shapes.
+- **Item 6** counts links and images on the whole page, not just the main element.
+- **The step-zero check** still compares with one `innerText` read on every fixture, now with the indentation taken out and, on pages with no main element, the navigation, sidebars and footers hidden while it reads. `reddit.html`, `amazon.html` and `shop.html` are left out of it, since they exist to show the differences.
+
 **JSON pages with Firefox's JSON viewer on**
 
 - **Done 2026-12-09** (`extension/background/jsontext.js`, commit `c7ddbd9`). The viewer is a page no add-on may run in ("Firefox does not allow extensions here"). In Claude's tabs only, a top-level JSON response's `Content-Type` (`application/json`, `text/json`, `+json`) becomes `text/plain` in a blocking `webRequest.onHeadersReceived` listener, scoped by `owners.sessionOf`. The viewer never starts there, and the user's own tabs keep it. It is the tab's own request, so cookies, containers and the site list are unchanged and nothing is fetched twice. Responses sent as downloads are left alone.

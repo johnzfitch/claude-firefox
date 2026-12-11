@@ -1,0 +1,60 @@
+<!doctype html><title>Old Reddit thread</title>
+<!-- Modelled on an old Reddit comment thread read on 2026-12-09 (old Reddit now needs an account): comments nest as
+     div.thing.comment inside div.child > div.sitetable, each with an inline row of action links. Item 1 (nesting) and
+     item 2 (link rows) of Phase 5b. -->
+<style>
+  .flat-list { list-style: none; margin: 0; padding: 0; }
+  .flat-list li { display: inline; white-space: nowrap; }
+  .flat-list a { padding: 0 2px; color: #888; font-size: 11px; }
+  .child { margin-left: 16px; border-left: 1px dotted #ddd; }
+  .tagline { color: #888; font-size: 11px; margin: 0; }
+  .midcol { float: left; width: 16px; }
+</style>
+<div id="header"><a href="/" id="header-img">reddit</a> <span class="hover pagename"><a href="/r/AskReddit">AskReddit</a></span></div>
+<div class="side"><div class="spacer"><h1>AskReddit</h1><p>r/AskReddit is the place to ask and answer thought-provoking questions.</p></div></div>
+<div class="content" role="main">
+  <div class="sitetable linklisting" id="siteTable">
+    <div class="thing link self">
+      <div class="entry">
+        <p class="title"><a class="title" href="/r/AskReddit/comments/abc123/">What's a phrase people say in meetings that drives you up the wall?</a></p>
+        <p class="tagline">submitted 13 hours ago by <a class="author" href="/user/op_writer">op_writer</a></p>
+      </div>
+    </div>
+  </div>
+  <div class="commentarea">
+    <div class="sitetable nestedlisting" id="comments"></div>
+  </div>
+</div>
+<script>
+  // A thread of 30 comments, nested up to five deep, written out as old Reddit's markup.
+  const PHRASES = ["Let's circle back on that.", "Can everyone see my screen?", "I'll keep this short.", "Let's take this offline.",
+    "Just to piggyback on that.", "We're almost at time.", "Sorry, you go ahead.", "Can you hear me now?", "Let's not boil the ocean.",
+    "Per my last email."];
+  let n = 0;
+  function comment(depth) {
+    n += 1;
+    const id = `t1_c${n}`;
+    const thing = document.createElement("div");
+    thing.className = `thing id-${id} noncollapsed comment`;
+    thing.id = `thing_${id}`;
+    thing.innerHTML = `<p class="parent"><a name="c${n}"></a></p><div class="midcol unvoted"><div class="arrow up" role="button" aria-label="upvote" tabindex="0"></div><div class="arrow down" role="button" aria-label="downvote" tabindex="0"></div></div>`
+      + `<div class="entry unvoted"><p class="tagline"><a href="javascript:void(0)" class="expand">[–]</a><a href="/user/user${n}" class="author">user${n}</a><span class="score unvoted">${40 - n} points</span> <time>${n} hours ago</time></p>`
+      + `<form class="usertext"><div class="usertext-body"><div class="md"><p>${PHRASES[n % PHRASES.length]} Comment number ${n}, at depth ${depth}.</p>${n % 4 === 0 ? `<p>A second paragraph for comment ${n}.</p>` : ""}</div></div></form>`
+      + `<ul class="flat-list buttons"><li class="first"><a href="/r/AskReddit/comments/abc123/_/c${n}/" class="bylink">permalink</a></li><li><a href="javascript:void(0)">embed</a></li><li><a href="javascript:void(0)">save</a></li>${depth ? `<li><a href="#c${n - 1}">parent</a></li>` : ""}<li><a href="javascript:void(0)">report</a></li><li><a href="javascript:void(0)">reply</a></li></ul></div>`
+      + `<div class="child"></div><div class="clearleft"></div>`;
+    return thing;
+  }
+  function thread(container, depth, count) {
+    for (let i = 0; i < count && n < 30; i++) {
+      const thing = comment(depth);
+      container.append(thing);
+      if (depth < 4 && n < 30 && i === 0) {
+        const listing = document.createElement("div");
+        listing.className = "sitetable listing";
+        thing.querySelector(".child").append(listing);
+        thread(listing, depth + 1, 2);
+      }
+    }
+  }
+  thread(document.getElementById("comments"), 0, 30);
+</script>

@@ -52,3 +52,24 @@ test("a cross-origin frame whose frame element is hidden is told so", async () =
   await collectTree(content, 1, { filter: "all", depth: 15, refId: null });
   assert.deepEqual(content.calls.slice(1).map((c) => [c.frameId, c.args.hiddenFrame]), [[7, true], [8, false]]);
 });
+
+test("page text names what it left out, the frames it didn't read, and what an image-only page holds", async () => {
+  const { formatPageText } = await import("../../extension/background/tools/page.js");
+  const page = { title: "T", url: "https://x.test/", tag: "body", text: "Some text here", links: 3, images: 0 };
+  assert.equal(formatPageText({ ...page, leftOut: [{ kind: "navigation", ref: "ref_1", length: 41 }, { kind: "footer", ref: "ref_9", length: 1 }], frames: 2 }, 50_000),
+    "Title: T\nURL: https://x.test/\nSource element: <body>\n---\nSome text here\n\nLeft out, as the page has no main element: navigation ref_1 (41 characters), footer ref_9 (1 character). get_page_text with one of these refs as ref_id reads it.\nThe page has 2 frames, whose text isn't included: read_page lists them, and get_page_text with a frame's ref as ref_id reads one.");
+  assert.equal(formatPageText({ ...page, text: "", links: 1, images: 24 }, 50_000),
+    "No text content found. The page may consist mostly of images, video or canvas. It has 1 link and 24 images: find or read_page lists them, and a screenshot shows them.");
+  assert.equal(formatPageText({ ...page, text: "", links: 0, images: 0 }, 50_000), "No text content found. The page may consist mostly of images, video or canvas.");
+});
+
+test("get_page_text reads a ref in the frame it names, and a cross-origin frame element's ref reads that frame", async () => {
+  const calls = [];
+  const content = { call: async (tabId, frameId, op, args) => {
+    calls.push([frameId, op, args]);
+    return frameId === 0 && args.refId === "ref_4" ? { frameId: 7 } : { title: "F", url: "https://f.test/", tag: "body", text: "Frame text", leftOut: [], frames: 0 };
+  } };
+  const tools = pageTools({ api: {}, content });
+  await tools.get_page_text.run({ tab: { id: 1 }, args: { ref_id: "ref_4" } });
+  assert.deepEqual(calls.map(([frameId, , args]) => [frameId, args.refId ?? null]), [[0, "ref_4"], [7, null]]);
+});

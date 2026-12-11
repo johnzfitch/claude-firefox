@@ -1,0 +1,55 @@
+<!doctype html><title>Amazon.example : cotton t shirt</title>
+<!-- Modelled on an Amazon search results page read on 2026-12-10: no <main>; a header whose parts have role=navigation;
+     a filter sidebar and a footer that are plain divs; prices written once for screen readers and again in aria-hidden
+     pieces; and "Test: …" probes, aria-hidden boxes 1px wide placed at -9999px. Items 4 and 5 of Phase 5b. -->
+<style>
+  .a-offscreen { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
+  .a-price-whole, .a-price-fraction, .a-price-symbol { font-size: 18px; }
+  .a-price-fraction, .a-price-symbol { position: relative; top: -0.5em; font-size: 12px; }
+  #search { display: flex; }
+  #s-refinements { width: 240px; }
+  .s-main-slot { flex: 1; }
+</style>
+<nav aria-label="Skip links"><a href="#search">Skip to Main content</a> <a href="#s-refinements">Filters</a> <a href="#nav-cart">Keyboard shortcuts</a></nav>
+<header>
+  <div role="navigation" id="nav-belt"><a href="/" aria-label="Amazon.example">amazon</a> <span>Delivering to your address</span> <a href="/gp/css">Hello, sign in<br>Account &amp; Lists</a> <a href="/gp/orders">Returns<br>&amp; Orders</a> <a id="nav-cart" href="/cart">0 Cart</a></div>
+  <div role="navigation" id="nav-main"><a href="/all">All</a> <a href="/deals">Holiday Deals</a> <a href="/fresh">Whole Foods</a> <a href="/prime">Prime</a> <a href="/todays-deals">Today's Deals</a> <a href="/pharmacy">Pharmacy</a> <a href="/music">Music</a> <a href="/registry">Registry</a> <a href="/new">New Releases</a> <a href="/best">Best Sellers</a></div>
+</header>
+<h1 class="s-desktop-toolbar">1-48 of over 50,000 results for "cotton t shirt"</h1>
+<div id="search">
+  <div id="s-refinements">
+    <h2>Department</h2><ul id="dept"></ul>
+    <h2>Customer Reviews</h2><ul><li><a href="/r4">4 Stars &amp; Up</a></li></ul>
+    <h2>Brands</h2><ul id="brands"></ul>
+    <h2>Price</h2><ul><li><a href="/p1">Up to $15</a></li><li><a href="/p2">$15 to $25</a></li><li><a href="/p3">$25 to $35</a></li><li><a href="/p4">$35 &amp; above</a></li></ul>
+  </div>
+  <div class="s-main-slot" id="results"></div>
+</div>
+<div id="navFooter">
+  <div class="navFooterLinkCol"><div class="navFooterColHead">Get to Know Us</div><ul><li><a href="/careers">Careers</a></li><li><a href="/blog">Blog</a></li><li><a href="/about">About Amazon.example</a></li><li><a href="/ir">Investor Relations</a></li></ul></div>
+  <div class="navFooterLinkCol"><div class="navFooterColHead">Make Money with Us</div><ul><li><a href="/sell">Sell products</a></li><li><a href="/business">Sell on Amazon Business</a></li><li><a href="/apps">Sell apps</a></li><li><a href="/affiliate">Become an Affiliate</a></li></ul></div>
+  <div class="navFooterLinkCol"><div class="navFooterColHead">Let Us Help You</div><ul><li><a href="/account">Your Account</a></li><li><a href="/orders">Your Orders</a></li><li><a href="/shipping">Shipping Rates &amp; Policies</a></li><li><a href="/returns">Returns &amp; Replacements</a></li><li><a href="/help">Help</a></li></ul></div>
+  <div class="navFooterLine">Conditions of Use · Privacy Notice · Consumer Health Data Privacy Disclosure · Your Ads Privacy Choices · © 1996-2026, Amazon.example, Inc. or its affiliates</div>
+</div>
+<script>
+  for (const name of ["Men's T-Shirts", "Women's T-Shirts", "Boys' T-Shirts", "Girls' T-Shirts", "Men's Undershirts", "Baby Bodysuits"]) document.getElementById("dept").insertAdjacentHTML("beforeend", `<li><a href="/d">${name}</a></li>`);
+  for (const name of ["Hanes", "Gildan", "Fruit of the Loom", "Amazon Essentials", "Comfort Colors", "Champion", "Under Armour", "Carhartt"]) document.getElementById("brands").insertAdjacentHTML("beforeend", `<li><label><input type="checkbox"> ${name}</label></li>`);
+  const results = document.getElementById("results");
+  for (let i = 1; i <= 20; i++) {
+    const whole = 10 + i;
+    const fraction = String((i * 37) % 100).padStart(2, "0");
+    const price = (cents) => `<span class="a-price"><span class="a-offscreen">$${whole}.${cents}</span><span aria-hidden="true"><span class="a-price-symbol">$</span><span class="a-price-whole">${whole}<span class="a-price-decimal">.</span></span><span class="a-price-fraction">${cents}</span></span></span>`;
+    results.insertAdjacentHTML("beforeend", `<div class="s-result-item" data-index="${i}">
+      <h2><a href="/dp/B0${i}"><span>Organic Cotton Crew Neck T-Shirt, Pack of ${i}</span></a></h2>
+      <div class="a-row"><span aria-label="4.${i % 10} out of 5 stars">4.${i % 10} out of 5 stars</span> <a href="/dp/B0${i}#reviews">(${1000 + i * 13})</a></div>
+      <div class="a-row">${i * 50}+ bought in past month</div>
+      <div class="a-row">${price(fraction)} <span class="a-size-base">List: </span><span class="a-text-price">${price("99")}</span></div>
+      <div class="a-row">FREE delivery <b>Sat, Dec 13</b> on $35 of items shipped by Amazon.example</div>
+      <div class="a-row"><button type="button" name="submit.addToCart">Add to cart</button></div>
+    </div>`);
+  }
+  // Probes the page writes for its own tests, hidden from people and screen readers.
+  for (const id of ["amzn-nv-flyout-healthy-choice", "nav-rufus-disc-txt", "a-truncate-cut", "sp-cc-wrapper", ".mo-wp"]) {
+    document.body.insertAdjacentHTML("beforeend", `<div id="${id}" style="width: 1px; height: 1px; position: absolute; top: -9999px; left: -9999px; opacity: 0.01; pointer-events: none;" aria-hidden="true">Test: ${id}</div>`);
+  }
+</script>

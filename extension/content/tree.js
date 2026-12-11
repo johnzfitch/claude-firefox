@@ -260,5 +260,5 @@
     return { nodes, truncated, viewport: { width: innerWidth, height: innerHeight } };
   }
 
-  cf.tree = { build, resolve, isSensitive, shownAs };
+  cf.tree = { build, resolve, isSensitive, shownAs, refFor };
 })();

@@ -908,13 +908,20 @@ describe("session approval", () => {
 });
 
 describe("page text", () => {
-  // get_page_text walks the page and reads it block by block, so that later changes can decide element by element.
-  // On every fixture it must give what one innerText read of the same element gives. dialog.html and leave.html raise
-  // prompts, so they are left out.
-  const PAGES = fs.readdirSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "pages")).filter((name) => name.endsWith(".html") && !["dialog.html", "leave.html"].includes(name));
+  // get_page_text walks the page and reads it block by block, so that it can decide element by element. Apart from what
+  // it does on purpose, it must give what one innerText read of the same element gives. So on every fixture, its text
+  // with the indentation taken out must equal innerText read with the parts it leaves out hidden for the moment.
+  // dialog.html and leave.html raise prompts; reddit.html, amazon.html and shop.html are built for the other changes.
+  const PAGES = fs.readdirSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "pages")).filter((name) => name.endsWith(".html") && !["dialog.html", "leave.html", "reddit.html", "amazon.html", "shop.html"].includes(name));
   const SOURCE = `(() => {
     const longest = [...document.querySelectorAll("main, [role=main], article")].reduce((best, el) => (!best || el.innerText.length > best.innerText.length ? el : best), null);
-    return (longest ?? document.body).innerText;
+    const source = longest ?? document.body;
+    const hidden = longest ? [] : [...source.querySelectorAll("nav, aside, footer, [role=navigation], [role=complementary], [role=contentinfo]")].filter((el) => !el.parentElement.closest("nav, aside, footer, [role=navigation], [role=complementary], [role=contentinfo]"));
+    const before = hidden.map((el) => el.style.display);
+    for (const el of hidden) el.style.display = "none";
+    const text = source.innerText;
+    hidden.forEach((el, i) => { el.style.display = before[i]; });
+    return text;
   })()`;
   const normalize = (text) => text.replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 
@@ -927,11 +934,79 @@ describe("page text", () => {
       // Some pages change their text as they run, so the two reads are repeated until they agree.
       await eventually(async () => {
         const result = textOf(await h.call("get_page_text", { tabId }));
-        const walked = result.startsWith("No text content found") ? "" : result.split("\n---\n")[1].replace(/\n\nTabs changed: .*$/s, "");
+        const walked = result.startsWith("No text content found") ? "" : result.split("\n---\n")[1].replace(/\n\nTabs changed: .*$/s, "").replace(/\n\n(Left out, as the page|The page has \d+ frame).*$/s, "").replace(/^ +/gm, "");
         const read = normalize(await h.bidi.evaluate(await h.bidi.contextOf(marker), SOURCE));
         assert.equal(walked, read.length < 10 ? "" : read, page);
       });
     }
+    await h.call("tabs_close", { tabId });
+  });
+
+  const pageText = async (tabId, args = {}) => textOf(await h.call("get_page_text", { tabId, ...args })).replace(/\n\nTabs changed: .*$/s, "");
+
+  test("an old Reddit thread keeps its nesting, and each comment's row of links is folded", async () => {
+    const tabId = await openTab("/reddit.html");
+    const text = await pageText(tabId);
+    assert.match(text, /^Can everyone see my screen\? Comment number 1, at depth 0\.$/m);
+    assert.match(text, /^  I'll keep this short\. Comment number 2, at depth 1\.$/m);
+    assert.match(text, /^    Let's take this offline\. Comment number 3, at depth 2\.$/m);
+    assert.match(text, /^        We're almost at time\. Comment number 5, at depth 4\.$/m);
+    assert.match(text, /^    Let's not boil the ocean\. Comment number 8, at depth 2\.$/m);
+    assert.doesNotMatch(text, /permalinkembed/);
+    assert.match(text, /^  \[6 links\]$/m);
+    assert.match(text, /^\[5 links\]$/m);
+    // find and read_page still list the links.
+    assert.match(textOf(await h.call("find", { tabId, query: "permalink" })), /link "permalink"/);
+    await h.call("tabs_close", { tabId });
+  });
+
+  test("a new Reddit thread keeps its nesting: each comment is an open details element with the role article", async () => {
+    const tabId = await openTab("/thread.html");
+    const text = await pageText(tabId);
+    assert.match(text, /^Reply number 1, at depth 0\.$/m);
+    assert.match(text, /^  Reply number 2, at depth 1\.$/m);
+    assert.match(text, /^    Reply number 3, at depth 2\.$/m);
+    assert.match(text, /^  Reply number 4, at depth 1\.$/m);
+    assert.match(text, /^Reply number 5, at depth 0\.$/m);
+    await h.call("tabs_close", { tabId });
+  });
+
+  test("a ref_id reads only that element, and a frame element's ref reads the frame", async () => {
+    const tabId = await openTab("/reddit.html");
+    const found = textOf(await h.call("find", { tabId, query: "Let's take this offline. Comment number 3" }));
+    const ref = /^- (ref_\d+):/m.exec(found)?.[1];
+    assert.ok(ref, found);
+    const one = await pageText(tabId, { ref_id: ref });
+    assert.match(one, /Comment number 3, at depth 2\./);
+    assert.doesNotMatch(one, /Comment number [124]\b/);
+    const framed = await openTab(`/frames.html?b=${encodeURIComponent(h.fixtures.b)}`);
+    const whole = await pageText(framed);
+    assert.match(whole, /\n\nThe page has 1 frame, whose text isn't included: read_page lists them, and get_page_text with a frame's ref as ref_id reads one\.$/);
+    const frameRef = /iframe "Cross-origin frame" \[(ref_\d+)\]/.exec(textOf(await h.call("read_page", { tabId: framed })))[1];
+    const inner = await pageText(framed, { ref_id: frameRef });
+    assert.match(inner, /URL: http:\/\/localhost:\d+\/frame-inner\.html/);
+    for (const id of [tabId, framed]) await h.call("tabs_close", { tabId: id });
+  });
+
+  test("an Amazon-style page without a main element: prices once, no test probes, the surroundings named with refs", async () => {
+    const tabId = await openTab("/amazon.html");
+    const text = await pageText(tabId);
+    assert.doesNotMatch(text, /^Test:/m);
+    assert.equal((text.match(/\$11\.37/g) ?? []).length, 1, text);
+    // nav and role=navigation are left out; Amazon's filter sidebar and footer are plain divs, so they stay.
+    assert.doesNotMatch(text, /Holiday Deals|Skip to Main content/);
+    assert.match(text, /^Careers$/m);
+    const left = /\n\nLeft out, as the page has no main element: (.*)\. get_page_text with one of these refs as ref_id reads it\.$/.exec(text);
+    assert.ok(left, text.slice(-600));
+    assert.match(left[1], /^navigation ref_\d+ \(\d+ characters\), navigation ref_\d+ \(\d+ characters\), navigation ref_\d+ \(\d+ characters\)$/);
+    const ref = /navigation (ref_\d+)/.exec(left[1])[1];
+    assert.match(await pageText(tabId, { ref_id: ref }), /---\nSkip to Main content Filters Keyboard shortcuts$/);
+    await h.call("tabs_close", { tabId });
+  });
+
+  test("a page of images says how many links and images it has", async () => {
+    const tabId = await openTab("/shop.html");
+    assert.match(await pageText(tabId), /^No text content found\. The page may consist mostly of images, video or canvas\. It has 25 links and 25 images: find or read_page lists them, and a screenshot shows them\.$/);
     await h.call("tabs_close", { tabId });
   });
 });
